@@ -92,15 +92,18 @@ if ($choco) {
 $prereq = Get-ChildItem $w -Recurse -Filter "UEPrereqSetup_x64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($prereq) { $pp = Start-Process -FilePath $prereq.FullName -ArgumentList "/quiet /norestart" -Wait -PassThru; Write-Host "  prereq exit=$($pp.ExitCode)" }
 
-Write-Host "=== 1. DLL side-load setup ==="
-$targets_dll = @("version.dll")
-foreach ($n in $targets_dll) {
-    $dst = Join-Path $bin $n
-    if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue }
-    Copy-Item -LiteralPath $dll -Destination $dst -Force
-    Write-Host "  copied Dumper-7.dll -> $dst size=$((Get-Item $dst).Length)"
+Write-Host "=== 1. cleanup hijack artifacts + prepare output dir ==="
+foreach ($n in @("version.dll","xinput1_3.dll","dinput8.dll","winmm.dll")) {
+    $p0 = Join-Path $bin $n
+    if (Test-Path -LiteralPath $p0) {
+        $len = (Get-Item $p0).Length
+        if ($len -eq (Get-Item $dll).Length) { Remove-Item -LiteralPath $p0 -Force; Write-Host "  removed fake $n ($len B)" }
+        else { Write-Host "  kept genuine $n ($len B)" }
+    }
 }
-if (Test-Path -LiteralPath $bin) { Get-ChildItem $bin -File | Select-Object -First 15 | ForEach-Object { Write-Host "    bin $($_.Name)" } }
+New-Item -ItemType Directory -Force -Path "C:\Dumper-7" | Out-Null
+Write-Host "  prepared C:\Dumper-7 exists=$(Test-Path 'C:\Dumper-7')"
+Get-ChildItem $bin -File -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    bin $($_.Name)" }
 
 Write-Host "=== 2. launch launcher with nullrhi ==="
 Stop-Engine
@@ -109,64 +112,65 @@ $p = Start-Process -FilePath $launcher -ArgumentList "-nullrhi -nosound -unatten
 Write-Host "  spawn pid=$($p.Id)"
 
 $target = $null
-for ($i = 1; $i -le 24; $i++) {
+for ($i = 1; $i -le 20; $i++) {
     Start-Sleep -Seconds 5
     $ug = Get-Process -Name UnrealGame -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 1
     $wsmb = if ($ug) { [int]($ug.WorkingSet64 / 1MB) } else { 0 }
-    $mods = @()
-    if ($ug) { try { $mods = $ug.Modules | Where-Object { $_.ModuleName -like "Dumper*" -or $_.ModuleName -like "version*" } | ForEach-Object { $_.ModuleName } } catch {} }
-    Write-Host ("  warm t={0}s pid={1} ws={2}MB dlls={3}" -f ($i * 5), $(if($ug){$ug.Id}else{"-"}), $wsmb, ($(if($mods){$mods -join "|"}else{"none"})))
-    if ($i -le 4 -and $ug) { Show-Windows "t$($i*5)" $ug.Id }
+    Write-Host ("  warm t={0}s pid={1} ws={2}MB" -f ($i * 5), $(if($ug){$ug.Id}else{"-"}), $wsmb)
     if ($ug -and $wsmb -ge 400) { $target = $ug; break }
 }
-$hit = $null
-if ($target) {
-    Write-Host "  engine up pid=$($target.Id); holding and polling for dump output"
-    for ($j = 1; $j -le 60; $j++) {
-        Start-Sleep -Seconds 5
-        $al = Get-Process -Id $target.Id -ErrorAction SilentlyContinue
-        if ($j % 3 -eq 0) {
-            $mods = @()
-            if ($al) { try { $mods = $al.Modules | Where-Object { $_.ModuleName -like "Dumper*" -or $_.ModuleName -like "version*" } | ForEach-Object { $_.ModuleName } } catch {} }
-            Write-Host ("  hold t=+{0}s alive={1} dlls={2}" -f ($j*5), ($al -ne $null), ($(if($mods){$mods -join "|"}else{"none"})))
-        }
-        if ($j -eq 6 -and $al) { Show-Windows "post" $target.Id }
-        if ($j % 6 -eq 0) {
-            $f = Find-Output
-            if ($f) { $hit = $f; break }
-        }
-        if (-not $al) { Write-Host "  engine exited at +$($j*5)s"; break }
-    }
-    Save-Log "sidelaod_after"
-    Show-LogTail "sidelaod" 30
-}
+if (-not $target) { Write-Host "ABORT: engine never reached 400MB"; Stop-Engine; exit 0 }
+Write-Host "  engine ready pid=$($target.Id) ws=$([int]($target.WorkingSet64/1MB))MB; settle 90s"
+Start-Sleep -Seconds 90
+Show-Windows "preinject" $target.Id
+Save-Log "preinject"
 
-Write-Host "=== 3. fallback: remote inject if still nothing ==="
-if (-not $hit) {
-    Stop-Engine
-    Get-ChildItem $saved -Filter "*.log" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-    $p2 = Start-Process -FilePath $launcher -ArgumentList "-nullrhi -nosound -unattended -nosplash -log" -WorkingDirectory $w -PassThru
-    for ($i = 1; $i -le 24; $i++) {
-        Start-Sleep -Seconds 5
-        $ug = Get-Process -Name UnrealGame -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 1
-        if ($ug -and [int]($ug.WorkingSet64/1MB) -ge 400) { Write-Host "  warm pid=$($ug.Id) ws=$([int]($ug.WorkingSet64/1MB))MB"; break }
+Write-Host "=== 2. remote inject (v23 fixed) ==="
+$injLog = Join-Path $outDir "inject_dll.txt"
+$injErr = Join-Path $outDir "inject_err.txt"
+$inj = Start-Process -FilePath "python" -ArgumentList @(".github/scripts/inject.py") -WorkingDirectory (Get-Location).Path `
+       -RedirectStandardOutput $injLog -RedirectStandardError $injErr -PassThru -NoNewWindow
+$inj.WaitForExit(180000) | Out-Null
+Write-Host "  injector exit=$($inj.ExitCode)"
+Write-Host "  --- injector stdout ---"
+if (Test-Path $injLog) { Get-Content $injLog | ForEach-Object { Write-Host "    $_" } }
+Write-Host "  --- injector stderr ---"
+if (Test-Path $injErr) { Get-Content $injErr | ForEach-Object { Write-Host "    $_" } }
+
+Write-Host "=== 3. post-inject: hotkeys + windows + output hunt ==="
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class Keys {
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    public static void Tap(byte vk) {
+        keybd_event(vk, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(60);
+        keybd_event(vk, 0, 2, UIntPtr.Zero);
     }
-    $injLog = Join-Path $outDir "inject_dll.txt"
-    $inj = Start-Process -FilePath "python" -ArgumentList @(".github/scripts/inject.py") -WorkingDirectory (Get-Location).Path `
-           -RedirectStandardOutput $injLog -RedirectStandardError (Join-Path $outDir "inject_err.txt") -PassThru -NoNewWindow
-    Write-Host "  injector pid=$($inj.Id)"
-    for ($j = 1; $j -le 48; $j++) {
-        Start-Sleep -Seconds 5
-        $f = Find-Output
-        if ($f) { $hit = $f; break }
-        if ($j % 4 -eq 0) { Write-Host ("  injhold t=+{0}s" -f ($j*5)) }
-    }
-    if (Test-Path $injLog) { Write-Host "  --- injector ---"; Get-Content $injLog -Tail 30 | ForEach-Object { Write-Host "    $_" } }
-    Save-Log "inject_after"
-    Show-LogTail "inject" 30
 }
+"@ -ErrorAction SilentlyContinue
+$hit = $null
+for ($j = 1; $j -le 60; $j++) {
+    Start-Sleep -Seconds 5
+    $al = Get-Process -Id $target.Id -ErrorAction SilentlyContinue
+    $mods = @()
+    if ($al) { try { $mods = $al.Modules | Where-Object { $_.ModuleName -like "Dumper*" } | ForEach-Object { $_.ModuleName } } catch {} }
+    if ($j % 2 -eq 0) { Write-Host ("  hold t=+{0}s alive={1} ws={2}MB dumpermod={3}" -f ($j*5), ($al -ne $null), $(if($al){[int]($al.WorkingSet64/1MB)}else{0}), ($(if($mods){$mods -join "|"}else{"none"}))) }
+    if ($j -eq 4 -or $j -eq 20) { Show-Windows "post" $target.Id }
+    # 模拟热键：Insert / F2 / End / Home / Delete / ScrollLock
+    if ($j % 4 -eq 0 -and $al) {
+        foreach ($vk in @(0x2D, 0x71, 0x23, 0x24, 0x2E, 0x91)) { try { [Keys]::Tap([byte]$vk) } catch {} }
+        Write-Host "  sent hotkeys Insert/F2/End/Home/Delete/ScrollLock"
+    }
+    if ($j % 6 -eq 0) { $f = Find-Output; if ($f) { $hit = $f; break } }
+    if (-not $al) { Write-Host "  engine exited at +$($j*5)s"; break }
+}
+Save-Log "postinject"
+Show-LogTail "postinject" 40
 
 Write-Host "=== result ==="
 if ($hit) { Copy-Item -LiteralPath $hit.FullName -Destination (Join-Path $outDir "Mappings.usmap") -Force; Write-Host "DONE $($hit.FullName)" }
-else { Write-Host "FAILED: no usmap" }
+else { Write-Host "FAILED: no usmap"
+Get-ChildItem "C:\Dumper-7" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host }
 Get-ChildItem $outDir -File -ErrorAction SilentlyContinue | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
