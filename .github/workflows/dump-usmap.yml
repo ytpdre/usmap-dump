@@ -1,0 +1,87 @@
+name: dump-usmap
+on:
+  workflow_dispatch:
+    inputs:
+      demo_asset:
+        description: "Release asset name containing the Windows demo build"
+        required: false
+        default: "marmalade-demo-win64.zip"
+      demo_tag:
+        description: "Release tag holding the demo asset"
+        required: false
+        default: "usmap-pipeline"
+permissions:
+  contents: write
+
+jobs:
+  dump:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download demo build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ inputs.demo_tag }}"
+          $asset = "${{ inputs.demo_asset }}"
+          $url = "https://github.com/ytpdre/CUE4Parse/releases/download/$tag/$asset"
+          curl.exe -L --fail --retry 3 -o demo.zip $url
+          if (!(Test-Path demo.zip)) { throw "demo download failed" }
+          (Get-Item demo.zip).Length
+
+      - name: Extract demo build to ASCII path
+        shell: pwsh
+        run: |
+          $root = "D:\game"
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          [System.IO.Compression.ZipFile]::ExtractToDirectory("$PWD\demo.zip", $root)
+          $dirs = [System.IO.Directory]::GetDirectories($root)
+          if ($dirs.Count -ne 1) { throw "unexpected layout: $($dirs.Count) top dirs" }
+          $target = Join-Path $root "demo"
+          if ($dirs[0] -ne $target) { [System.IO.Directory]::Move($dirs[0], $target) }
+          Write-Host "normalized: $target"
+
+      - name: Fetch Dumper-7
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\dumper | Out-Null
+          $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $rel = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/Encryqed/Dumper-7/releases/latest"
+          Write-Host "dumper release: $($rel.tag_name) assets=$($rel.assets.Count)"
+          $rel.assets | ForEach-Object { Write-Host ("  asset: " + $_.name + " " + $_.size) }
+          $a = $rel.assets | Where-Object { $_.name -eq "Dumper-7.dll" } | Select-Object -First 1
+          if (-not $a) { $a = $rel.assets | Where-Object { $_.name -like "*Dumper*.dll" } | Select-Object -First 1 }
+          if (-not $a) { throw "no dll asset on release $($rel.tag_name)" }
+          curl.exe -L --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o D:\dumper\Dumper-7.dll $a.browser_download_url
+          $pdb = $rel.assets | Where-Object { $_.name -eq "Dumper-7.pdb" } | Select-Object -First 1
+          if ($pdb) { curl.exe -L --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o D:\dumper\Dumper-7.pdb $pdb.browser_download_url }
+          $f = Get-Item D:\dumper\Dumper-7.dll -ErrorAction SilentlyContinue
+          if (-not $f) { throw "Dumper-7.dll missing after download" }
+          Write-Host "dll ok: $($f.Length) bytes"
+
+      - name: Run dump
+        shell: pwsh
+        continue-on-error: true
+        run: pwsh -NoProfile -File .github/scripts/run_dump.ps1
+
+      - name: Collect results
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Get-ChildItem D:\dumper -Recurse -File -ErrorAction SilentlyContinue | Copy-Item -Destination out -Force -ErrorAction SilentlyContinue
+          Get-ChildItem D:\out -File -ErrorAction SilentlyContinue | Copy-Item -Destination out -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "D:\game\demo\Windows" -Recurse -Filter "*.log" -ErrorAction SilentlyContinue | Select-Object -First 5 | Copy-Item -Destination out -Force -ErrorAction SilentlyContinue
+          Get-ChildItem out -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dumper-output
+          path: out
+          if-no-files-found: warn
