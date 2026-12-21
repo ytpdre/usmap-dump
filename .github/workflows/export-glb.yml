@@ -107,12 +107,30 @@ jobs:
 
       - name: Export GLB
         run: |
-          set -euo pipefail
+          set -uo pipefail
           PAKDIR="input/paks"
           if ls input/legacy/*.pak >/dev/null 2>&1; then PAKDIR="input/legacy"; fi
           echo "[run] pakdir=$PAKDIR"
-          dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- \
-            "$PAKDIR" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/glb" 2>&1 | tee out/export.log
+          mkdir -p out/glb
+          OK=0
+          for GAME in GAME_UE5_EA_Legacy GAME_UE5_EA GAME_UE5_0 GAME_UE5_1; do
+            echo "=== try $GAME ==="
+            rm -rf "out/try_$GAME"; mkdir -p "out/try_$GAME"
+            dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- \
+              "$PAKDIR" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/try_$GAME" "$GAME" HARUNA 2>&1 | tee "out/log_$GAME.txt" | tail -25
+            N=$(find "out/try_$GAME" -name '*.glb' | wc -l)
+            echo "[result] $GAME glb=$N"
+            if [ "$N" -gt 0 ] && [ "$OK" = "0" ]; then
+              OK=1
+              echo "WINNER=$GAME" > out/winner.txt
+              cp -r "out/try_$GAME/." out/glb/ || true
+              cp "out/log_$GAME.txt" out/export.log || true
+              break
+            fi
+          done
+          cat out/winner.txt 2>/dev/null || echo "NO WINNER"
+          cp "out/log_$GAME.txt" "out/export_${GAME}.log" 2>/dev/null || true
+          ls -lR out/glb | head -20
 
       - name: Upload artifact
         if: always()
