@@ -27,6 +27,7 @@ env:
   BUNDLE_URL: ${{ inputs.bundle_url || 'https://atomgit.com/aztcd/ongeki/releases/download/motion/Akari_HD2Mod_IAS.zip' }}
   SRKIT_REPO: ${{ inputs.srkit_repo || 'https://github.com/deepseekv41flash/hd2-srkit' }}
   RELEASE_TAG: ${{ inputs.release_tag }}
+  SRKIT_PATH: ${{ github.workspace }}/.deps/srkit
   WORK: build
   OUT: build/out
 

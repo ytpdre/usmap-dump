@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image
 
 SRKIT = os.environ.get('SRKIT_PATH') or os.path.abspath(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '.deps', 'srkit'))
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '.deps', 'srkit'))
 sys.path.insert(0, SRKIT)
 
 from srkit.container.repo import Repository
