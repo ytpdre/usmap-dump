@@ -68,7 +68,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ github.event.inputs.release_tag }}"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "$TAG" --notes "Synced from Telegram"
+          REPO="${{ github.repository }}"
+          if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$REPO" --title "$TAG" --notes "Synced from Telegram"
           fi
-          gh release upload "$TAG" ./upload_ready/* --clobber
+          gh release upload "$TAG" ./upload_ready/* -R "$REPO" --clobber
