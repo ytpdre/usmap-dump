@@ -2,6 +2,11 @@ name: UE5EA Export GLB
 
 on:
   workflow_dispatch:
+    inputs:
+      targets:
+        description: "Comma separated targets; subpath keyword allowed (e.g. Geometry/Meshes/TIA-HIGH_TIA-HIGH)"
+        required: false
+        default: "HARUNA,MOMO,YUI,MIKAN,LAPUN,YAMI"
 
 permissions:
   contents: read
@@ -12,6 +17,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DEMO_ASSET_ID: "913703212"
   DEMO_REPO: "ytpdre/usmap-dump"
+  TARGETS: ${{ inputs.targets }}
 
 jobs:
   export:
@@ -117,7 +123,7 @@ jobs:
             echo "=== try $GAME ==="
             rm -rf "out/try_$GAME"; mkdir -p "out/try_$GAME"
             dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- \
-              "$PAKDIR" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/try_$GAME" "$GAME" HARUNA,MOMO,YUI,MIKAN,LAPUN,YAMI > "out/log_$GAME.txt" 2>&1 || true
+              "$PAKDIR" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/try_$GAME" "$GAME" "${TARGETS:-HARUNA,MOMO,YUI,MIKAN,LAPUN,YAMI}" > "out/log_$GAME.txt" 2>&1 || true
             tail -25 "out/log_$GAME.txt" || true
             N=$(find "out/try_$GAME" -name '*.glb' | wc -l || echo 0)
             echo "[result] $GAME glb=$N"
