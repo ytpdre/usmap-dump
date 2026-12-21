@@ -143,12 +143,16 @@ if ($target) {
     Start-Sleep -Seconds 6
     if (Test-Path $injLog) { Get-Content $injLog | ForEach-Object { Write-Host "    $_" } }
 
-    for ($j = 1; $j -le 60; $j++) {
+    for ($j = 1; $j -le 72; $j++) {
         Start-Sleep -Seconds 5
         $u = Find-Usmap
         if ($u) { Write-Host ("  => USMAP {0} size={1}" -f $u.FullName, $u.Length); $hit = $u; break }
         $al = Get-Process -Id $target.Id -ErrorAction SilentlyContinue
-        if ($j % 4 -eq 0) { Write-Host ("  hunt t=+{0}s alive={1}" -f ($j*5), ($al -ne $null)) }
+        if ($j % 3 -eq 0) {
+            $mods = @()
+            if ($al) { try { $mods = $al.Modules | Where-Object { $_.ModuleName -like "Dumper*" } | ForEach-Object { $_.ModuleName } } catch {} }
+            Write-Host ("  hunt t=+{0}s alive={1} dumpermod={2}" -f ($j*5), ($al -ne $null), ($(if($mods){$mods -join ","}else{"none"})))
+        }
         if (-not $al -and $j -gt 6) { Write-Host "  engine exited"; break }
     }
     if (Test-Path $injLog) { Write-Host "  --- injector ---"; Get-Content $injLog -Tail 20 | ForEach-Object { Write-Host "    $_" } }
