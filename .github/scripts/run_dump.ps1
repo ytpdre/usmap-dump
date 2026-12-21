@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Continue"
 $w        = "D:\game\demo\Windows"
-$uni      = Join-Path $w "Engine\Binaries\Win64\UnrealGame.exe"
+$bin      = Join-Path $w "Engine\Binaries\Win64"
+$uni      = Join-Path $bin "UnrealGame.exe"
 $launcher = Join-Path $w "MyProject.exe"
 $saved    = Join-Path $w "MyProject\Saved\Logs"
 $dumpDir  = "D:\dumper"
@@ -27,10 +28,10 @@ public class WinEnum {
             if (pid != wantPid) return true;
             var sb = new StringBuilder(1024); GetWindowTextW(h, sb, 1024);
             var cn = new StringBuilder(128);  GetClassNameW(h, cn, 128);
-            res.Add("WIN cls=" + cn.ToString() + " text=" + sb.ToString());
+            res.Add("WIN cls=" + cn.ToString() + " text=[" + sb.ToString() + "]");
             EnumChildWindows(h, (ch, l2) => {
                 var t = new StringBuilder(2048); GetWindowTextW(ch, t, 2048);
-                if (t.Length > 0) res.Add("  CHILD text=" + t.ToString());
+                if (t.Length > 0) res.Add("  CHILD text=[" + t.ToString() + "]");
                 return true;
             }, IntPtr.Zero);
             return true;
@@ -40,25 +41,22 @@ public class WinEnum {
 }
 "@
 
-function Dump-WindowText($tag, $procId) {
+function Show-Windows($tag, $procId) {
     try {
         $items = [WinEnum]::Texts([uint32]$procId)
         if ($items.Count -eq 0) { Write-Host "[$tag] no windows pid=$procId"; return }
         Write-Host "[$tag] windows pid=$procId"
-        $items | Select-Object -First 20 | ForEach-Object { Write-Host "    $_" }
+        $items | Select-Object -First 25 | ForEach-Object { Write-Host "    $_" }
     } catch { Write-Host "[$tag] enum failed: $_" }
 }
 function Stop-Engine {
     Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 3
 }
-function Newest-Log {
-    Get-ChildItem $saved -Filter "*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-}
+function Newest-Log { Get-ChildItem $saved -Filter "*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 }
 function Save-Log($tag) {
     $lg = Newest-Log
-    if ($lg) { Copy-Item -LiteralPath $lg.FullName -Destination (Join-Path $outDir "MyProject_$tag.log") -Force; return $lg }
-    return $null
+    if ($lg) { Copy-Item -LiteralPath $lg.FullName -Destination (Join-Path $outDir "MyProject_$tag.log") -Force }
 }
 function Show-LogTail($tag, $n) {
     $lg = Newest-Log
@@ -66,52 +64,47 @@ function Show-LogTail($tag, $n) {
     Write-Host "[$tag] log=$($lg.Name) size=$($lg.Length)"
     Get-Content $lg.FullName -Tail $n | ForEach-Object { Write-Host "  $_" }
 }
-function Find-Usmap {
-    $roots = @("D:\", "C:\Users", "C:\Windows\Temp", $env:TEMP)
-    foreach ($r in $roots) {
-        if (-not $r) { continue }
-        $f = Get-ChildItem -Path $r -Filter "*.usmap" -Recurse -File -ErrorAction SilentlyContinue |
-             Where-Object { $_.FullName -notlike "*\dumper\Dumper-7*" } | Select-Object -First 1
-        if ($f) { return $f }
+function Find-Output {
+    Write-Host "  -- searching dumper output --"
+    $dirs = @()
+    foreach ($root in @("C:\", "D:\")) {
+        $dirs += Get-ChildItem -Path $root -Filter "Dumper-7*" -Directory -Recurse -Depth 3 -ErrorAction SilentlyContinue
     }
-    $d = Get-ChildItem -Path "D:\", "C:\Users" -Filter "Dumper-7*" -Recurse -Directory -ErrorAction SilentlyContinue | Select-Object -First 5
-    foreach ($x in $d) {
-        Write-Host "  dumper-out dir: $($x.FullName)"
-        Get-ChildItem $x.FullName -File -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    file $($_.Name) $($_.Length)" }
+    foreach ($d in $dirs) {
+        Write-Host "  dir $($d.FullName)"
+        Get-ChildItem $d.FullName -File -ErrorAction SilentlyContinue | Select-Object -First 12 | ForEach-Object { Write-Host "    file $($_.Name) $($_.Length)" }
     }
-    return $null
+    $maps = @()
+    foreach ($root in @("D:\", "C:\Users", $bin)) {
+        $maps += Get-ChildItem -Path $root -Filter "*.usmap" -File -Recurse -ErrorAction SilentlyContinue
+    }
+    foreach ($m in $maps) { Write-Host "  usmap $($m.FullName) $($m.Length)" }
+    return ($maps | Select-Object -First 1)
 }
 
 Write-Host "=== 0. runtime prerequisites ==="
-Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Select-Object Name | Format-List | Out-String | Write-Host
 $choco = Get-Command choco.exe -ErrorAction SilentlyContinue
 if ($choco) {
     foreach ($pkg in @("vcredist140","directx")) {
-        Write-Host "  choco install $pkg"
-        try { & choco install -y --no-progress $pkg 2>&1 | Select-Object -Last 3 | ForEach-Object { Write-Host "    $_" } }
-        catch { Write-Host "    choco $pkg failed: $_" }
+        try { & choco install -y --no-progress $pkg 2>&1 | Select-Object -Last 2 | ForEach-Object { Write-Host "    $_" } } catch {}
     }
-} else { Write-Host "  choco not available" }
+}
 $prereq = Get-ChildItem $w -Recurse -Filter "UEPrereqSetup_x64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($prereq) {
-    Write-Host "  install $($prereq.FullName)"
-    try { $pp = Start-Process -FilePath $prereq.FullName -ArgumentList "/quiet /norestart" -Wait -PassThru; Write-Host "  prereq exit=$($pp.ExitCode)" }
-    catch { Write-Host "  prereq failed: $_" }
-}
-foreach ($d in @("XINPUT1_3.dll","d3dcompiler_47.dll","XAudio2_9.dll","vcruntime140.dll")) {
-    Write-Host ("  {0} present={1}" -f $d, ((Get-ChildItem "C:\Windows\System32" -Filter $d -ErrorAction SilentlyContinue) -ne $null))
-}
+if ($prereq) { $pp = Start-Process -FilePath $prereq.FullName -ArgumentList "/quiet /norestart" -Wait -PassThru; Write-Host "  prereq exit=$($pp.ExitCode)" }
 
-Write-Host "=== 1. plan ==="
-foreach ($p in @($launcher, $uni)) { Write-Host "  exists=$(Test-Path -LiteralPath $p) $p" }
-Write-Host "  MyProject\Binaries exists=$(Test-Path -LiteralPath (Join-Path $w 'MyProject\Binaries'))"
+Write-Host "=== 1. DLL side-load setup ==="
+$targets_dll = @("version.dll")
+foreach ($n in $targets_dll) {
+    $dst = Join-Path $bin $n
+    if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue }
+    Copy-Item -LiteralPath $dll -Destination $dst -Force
+    Write-Host "  copied Dumper-7.dll -> $dst size=$((Get-Item $dst).Length)"
+}
+if (Test-Path -LiteralPath $bin) { Get-ChildItem $bin -File | Select-Object -First 15 | ForEach-Object { Write-Host "    bin $($_.Name)" } }
 
-$hit = $null
-$label = "launcher_nullrhi"
-Write-Host "=== start $label ==="
+Write-Host "=== 2. launch launcher with nullrhi ==="
 Stop-Engine
 Get-ChildItem $saved -Filter "*.log" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-
 $p = Start-Process -FilePath $launcher -ArgumentList "-nullrhi -nosound -unattended -nosplash -log" -WorkingDirectory $w -PassThru
 Write-Host "  spawn pid=$($p.Id)"
 
@@ -120,50 +113,60 @@ for ($i = 1; $i -le 24; $i++) {
     Start-Sleep -Seconds 5
     $ug = Get-Process -Name UnrealGame -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 1
     $wsmb = if ($ug) { [int]($ug.WorkingSet64 / 1MB) } else { 0 }
-    Write-Host ("  warm t={0}s pid={1} ws={2}MB" -f ($i * 5), $(if($ug){$ug.Id}else{"-"}), $wsmb)
-    if ($i -eq 2 -and $ug) { Dump-WindowText $label $ug.Id }
+    $mods = @()
+    if ($ug) { try { $mods = $ug.Modules | Where-Object { $_.ModuleName -like "Dumper*" -or $_.ModuleName -like "version*" } | ForEach-Object { $_.ModuleName } } catch {} }
+    Write-Host ("  warm t={0}s pid={1} ws={2}MB dlls={3}" -f ($i * 5), $(if($ug){$ug.Id}else{"-"}), $wsmb, ($(if($mods){$mods -join "|"}else{"none"})))
+    if ($i -le 4 -and $ug) { Show-Windows "t$($i*5)" $ug.Id }
     if ($ug -and $wsmb -ge 400) { $target = $ug; break }
 }
-if (-not $target) { Write-Host "  engine never reached 400MB"; Show-LogTail $label 40; Stop-Engine; }
+$hit = $null
 if ($target) {
-    Write-Host "  settled, waiting 90s for GObjects before inject"
-    for ($i = 1; $i -le 18; $i++) {
+    Write-Host "  engine up pid=$($target.Id); holding and polling for dump output"
+    for ($j = 1; $j -le 60; $j++) {
         Start-Sleep -Seconds 5
-        $al = Get-Process -Id $target.Id -ErrorAction SilentlyContinue
-        if (-not $al) { Write-Host "  died at +$($i*5)s"; break }
-        if ($i % 3 -eq 0) { Write-Host ("  post t=+{0}s ws={1}MB" -f ($i*5), [int]($al.WorkingSet64/1MB)) }
-    }
-    $pre = Save-Log "$($label)_preinject"
-    Show-LogTail $label 25
-
-    $injLog = Join-Path $outDir "inject_$label.txt"
-    $inj = Start-Process -FilePath "python" -ArgumentList @(".github/scripts/inject.py") -WorkingDirectory (Get-Location).Path `
-           -RedirectStandardOutput $injLog -RedirectStandardError (Join-Path $outDir "inject_err_$label.txt") -PassThru -NoNewWindow
-    Write-Host "  injector pid=$($inj.Id)"
-    Start-Sleep -Seconds 6
-    if (Test-Path $injLog) { Get-Content $injLog | ForEach-Object { Write-Host "    $_" } }
-
-    for ($j = 1; $j -le 72; $j++) {
-        Start-Sleep -Seconds 5
-        $u = Find-Usmap
-        if ($u) { Write-Host ("  => USMAP {0} size={1}" -f $u.FullName, $u.Length); $hit = $u; break }
         $al = Get-Process -Id $target.Id -ErrorAction SilentlyContinue
         if ($j % 3 -eq 0) {
             $mods = @()
-            if ($al) { try { $mods = $al.Modules | Where-Object { $_.ModuleName -like "Dumper*" } | ForEach-Object { $_.ModuleName } } catch {} }
-            Write-Host ("  hunt t=+{0}s alive={1} dumpermod={2}" -f ($j*5), ($al -ne $null), ($(if($mods){$mods -join ","}else{"none"})))
+            if ($al) { try { $mods = $al.Modules | Where-Object { $_.ModuleName -like "Dumper*" -or $_.ModuleName -like "version*" } | ForEach-Object { $_.ModuleName } } catch {} }
+            Write-Host ("  hold t=+{0}s alive={1} dlls={2}" -f ($j*5), ($al -ne $null), ($(if($mods){$mods -join "|"}else{"none"})))
         }
-        if (-not $al -and $j -gt 6) { Write-Host "  engine exited"; break }
+        if ($j -eq 6 -and $al) { Show-Windows "post" $target.Id }
+        if ($j % 6 -eq 0) {
+            $f = Find-Output
+            if ($f) { $hit = $f; break }
+        }
+        if (-not $al) { Write-Host "  engine exited at +$($j*5)s"; break }
     }
-    if (Test-Path $injLog) { Write-Host "  --- injector ---"; Get-Content $injLog -Tail 20 | ForEach-Object { Write-Host "    $_" } }
-    Save-Log "$($label)_postinject" | Out-Null
-    Show-LogTail $label 40
-    if (-not $hit) { Stop-Engine }
+    Save-Log "sidelaod_after"
+    Show-LogTail "sidelaod" 30
+}
+
+Write-Host "=== 3. fallback: remote inject if still nothing ==="
+if (-not $hit) {
+    Stop-Engine
+    Get-ChildItem $saved -Filter "*.log" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $p2 = Start-Process -FilePath $launcher -ArgumentList "-nullrhi -nosound -unattended -nosplash -log" -WorkingDirectory $w -PassThru
+    for ($i = 1; $i -le 24; $i++) {
+        Start-Sleep -Seconds 5
+        $ug = Get-Process -Name UnrealGame -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 1
+        if ($ug -and [int]($ug.WorkingSet64/1MB) -ge 400) { Write-Host "  warm pid=$($ug.Id) ws=$([int]($ug.WorkingSet64/1MB))MB"; break }
+    }
+    $injLog = Join-Path $outDir "inject_dll.txt"
+    $inj = Start-Process -FilePath "python" -ArgumentList @(".github/scripts/inject.py") -WorkingDirectory (Get-Location).Path `
+           -RedirectStandardOutput $injLog -RedirectStandardError (Join-Path $outDir "inject_err.txt") -PassThru -NoNewWindow
+    Write-Host "  injector pid=$($inj.Id)"
+    for ($j = 1; $j -le 48; $j++) {
+        Start-Sleep -Seconds 5
+        $f = Find-Output
+        if ($f) { $hit = $f; break }
+        if ($j % 4 -eq 0) { Write-Host ("  injhold t=+{0}s" -f ($j*5)) }
+    }
+    if (Test-Path $injLog) { Write-Host "  --- injector ---"; Get-Content $injLog -Tail 30 | ForEach-Object { Write-Host "    $_" } }
+    Save-Log "inject_after"
+    Show-LogTail "inject" 30
 }
 
 Write-Host "=== result ==="
-if ($hit) {
-    Copy-Item -LiteralPath $hit.FullName -Destination (Join-Path $outDir "Mappings.usmap") -Force
-    Write-Host "DONE $($hit.FullName)"
-} else { Write-Host "FAILED: no usmap" }
+if ($hit) { Copy-Item -LiteralPath $hit.FullName -Destination (Join-Path $outDir "Mappings.usmap") -Force; Write-Host "DONE $($hit.FullName)" }
+else { Write-Host "FAILED: no usmap" }
 Get-ChildItem $outDir -File -ErrorAction SilentlyContinue | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
