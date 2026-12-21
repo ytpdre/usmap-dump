@@ -113,7 +113,7 @@ jobs:
           echo "[run] pakdir=$PAKDIR"
           mkdir -p out/glb
           OK=0
-          for GAME in GAME_UE5_EA_Legacy GAME_UE5_EA GAME_UE5_0 GAME_UE5_1 GAME_UE5_2; do
+          for GAME in GAME_UE5_EA_Legacy; do
             echo "=== try $GAME ==="
             rm -rf "out/try_$GAME"; mkdir -p "out/try_$GAME"
             dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- \
