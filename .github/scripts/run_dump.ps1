@@ -108,8 +108,10 @@ function Find-Output {
         }
     }
     $maps = @()
-    foreach ($root in @("C:\", "D:\")) {
-        $maps += Get-ChildItem -Path $root -Filter "*.usmap" -File -Recurse -ErrorAction SilentlyContinue
+    foreach ($root in @("C:\Dumper-7", "D:\dumper", "D:\game\demo\Windows")) {
+        if (Test-Path -LiteralPath $root) {
+            $maps += Get-ChildItem -LiteralPath $root -Filter "*.usmap" -File -Recurse -ErrorAction SilentlyContinue
+        }
     }
     foreach ($m in $maps) { Write-Host "  USMAP $($m.FullName) $($m.Length)" }
     if ($maps) { return ($maps | Sort-Object Length -Descending | Select-Object -First 1) }
@@ -213,8 +215,47 @@ for ($j = 1; $j -le 60; $j++) {
 Save-Log "postinject"
 Show-LogTail "postinject" 40
 
-Write-Host "=== result ==="
-if ($hit) { Copy-Item -LiteralPath $hit.FullName -Destination (Join-Path $outDir "Mappings.usmap") -Force; Write-Host "DONE $($hit.FullName)" }
+Write-Host "=== 4. wait for dumper output to settle ==="
+$waitDeadline = (Get-Date).AddMinutes(20)
+$lastSum = -1
+while ((Get-Date) -lt $waitDeadline) {
+    $mNow = @(Get-ChildItem "C:\Dumper-7" -Filter "*.usmap" -File -Recurse -ErrorAction SilentlyContinue)
+    $hNow = @(Get-ChildItem "C:\Dumper-7" -Filter "*.hpp" -File -Recurse -ErrorAction SilentlyContinue)
+    $jNow = @(Get-ChildItem "C:\Dumper-7" -Filter "*.json" -File -Recurse -ErrorAction SilentlyContinue)
+    $sum = 0
+    if ($mNow.Count -gt 0) { $sum = [int](($mNow | Measure-Object Length -Sum).Sum) }
+    $total = 0
+    $allNow = @(Get-ChildItem "C:\Dumper-7" -File -Recurse -ErrorAction SilentlyContinue)
+    if ($allNow.Count -gt 0) { $total = [int](($allNow | Measure-Object Length -Sum).Sum) }
+    Write-Host ("  wait usmap={0} usmapsz={1} hpp={2} json={3} files={4} totalmb={5}" -f $mNow.Count, $sum, $hNow.Count, $jNow.Count, $allNow.Count, [int]($total/1MB))
+    if ($mNow.Count -gt 0 -and $hNow.Count -gt 20 -and $sum -eq $lastSum) { Write-Host "  output stable"; break }
+    if (-not $hit -and $mNow.Count -gt 0) { $hit = $mNow | Sort-Object Length -Descending | Select-Object -First 1 }
+    $lastSum = $sum
+    Start-Sleep -Seconds 15
+}
+if (-not $hit) { $f = Find-Output; if ($f) { $hit = $f } }
+
+Write-Host "=== 5. result ==="
+if ($hit) { Copy-Item -LiteralPath $hit.FullName -Destination (Join-Path $outDir "Mappings_$($hit.Name)") -Force; Write-Host "DONE $($hit.FullName) $($hit.Length)" }
 else { Write-Host "FAILED: no usmap"
 Get-ChildItem "C:\Dumper-7" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host }
+
+Write-Host "=== 6. zip whole C:\Dumper-7 for artifact ==="
+New-Item -ItemType Directory -Force -Path "D:\upload_stage" | Out-Null
+$zip = "D:\upload_stage\Dumper7_Full_Output.zip"
+if (Test-Path "C:\Dumper-7") {
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+    Compress-Archive -Path "C:\Dumper-7\*" -DestinationPath $zip -CompressionLevel Optimal -Force
+    $z = Get-Item -LiteralPath $zip
+    Write-Host "Zipped C:\Dumper-7 successfully! bytes=$($z.Length)"
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $za = [System.IO.Compression.ZipFile]::OpenRead($zip)
+        $us = @($za.Entries | Where-Object { $_.FullName -like "*.usmap" })
+        Write-Host "  zip entries=$($za.Entries.Count) usmapEntries=$($us.Count)"
+        foreach ($e in $us) { Write-Host "    ZIPUSMAP $($e.FullName) $($e.Length)" }
+        $za.Dispose()
+    } catch { Write-Host "  zip verify failed: $_" }
+} else { Write-Host "WARN: C:\Dumper-7 missing, nothing to zip" }
 Get-ChildItem $outDir -File -ErrorAction SilentlyContinue | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+Get-ChildItem "D:\upload_stage" -File -ErrorAction SilentlyContinue | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
