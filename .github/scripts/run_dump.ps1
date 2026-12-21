@@ -82,8 +82,25 @@ function Find-Usmap {
     return $null
 }
 
-Write-Host "=== 0. runtime check (already installed in workflow) ==="
+Write-Host "=== 0. runtime prerequisites ==="
 Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Select-Object Name | Format-List | Out-String | Write-Host
+$choco = Get-Command choco.exe -ErrorAction SilentlyContinue
+if ($choco) {
+    foreach ($pkg in @("vcredist140","directx")) {
+        Write-Host "  choco install $pkg"
+        try { & choco install -y --no-progress $pkg 2>&1 | Select-Object -Last 3 | ForEach-Object { Write-Host "    $_" } }
+        catch { Write-Host "    choco $pkg failed: $_" }
+    }
+} else { Write-Host "  choco not available" }
+$prereq = Get-ChildItem $w -Recurse -Filter "UEPrereqSetup_x64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($prereq) {
+    Write-Host "  install $($prereq.FullName)"
+    try { $pp = Start-Process -FilePath $prereq.FullName -ArgumentList "/quiet /norestart" -Wait -PassThru; Write-Host "  prereq exit=$($pp.ExitCode)" }
+    catch { Write-Host "  prereq failed: $_" }
+}
+foreach ($d in @("XINPUT1_3.dll","d3dcompiler_47.dll","XAudio2_9.dll","vcruntime140.dll")) {
+    Write-Host ("  {0} present={1}" -f $d, ((Get-ChildItem "C:\Windows\System32" -Filter $d -ErrorAction SilentlyContinue) -ne $null))
+}
 
 Write-Host "=== 1. plan ==="
 foreach ($p in @($launcher, $uni)) { Write-Host "  exists=$(Test-Path -LiteralPath $p) $p" }
