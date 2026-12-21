@@ -1,0 +1,70 @@
+name: UE5EA Export GLB
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CUE4PARSE_SKIP_NATIVE: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Clone CUE4Parse fork
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/ytpdre/CUE4Parse.git cue4
+          ls cue4/tools/Ue5eaExport
+          ls -l cue4/Mappings
+
+      - name: Fetch demo package
+        run: |
+          set -euo pipefail
+          mkdir -p input out
+          curl -fL --retry 3 --retry-delay 5 -o input/demo.zip \
+            "https://github.com/ytpdre/CUE4Parse/releases/download/usmap-pipeline/marmalade-demo-win64.zip"
+          ls -l input/demo.zip
+          unzip -q input/demo.zip -d input/demo
+          du -sh input/demo
+          find input/demo \( -name '*.utoc' -o -name '*.pak' \) | head -20
+
+      - name: Locate pak directory
+        run: |
+          set -euo pipefail
+          FIRST=$(find input/demo \( -name '*.utoc' -o -name '*.pak' \) | head -1)
+          echo "first container: $FIRST"
+          echo "PAKDIR=$(dirname "$FIRST")" >> "$GITHUB_ENV"
+
+      - name: Build exporter
+        run: dotnet build cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release -v minimal
+
+      - name: Export GLB
+        run: |
+          set -euo pipefail
+          dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- \
+            "$PAKDIR" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/glb" 2>&1 | tee out/export.log
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ue5ea-glb
+          path: |
+            out/glb
+            out/export.log
+          if-no-files-found: warn
