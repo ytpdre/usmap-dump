@@ -75,48 +75,11 @@ jobs:
               print(" ", f, os.path.getsize(os.path.join("input/paks", f)))
           PY
 
-      - name: Diagnose containers
-        continue-on-error: true
+      - name: Disk info
         run: |
           set -euo pipefail
-          mkdir -p bin
-          curl -sL -o bin/retoc.tar.xz https://github.com/trumank/retoc/releases/download/v0.1.5/retoc_cli-x86_64-unknown-linux-gnu.tar.xz
-          tar -xf bin/retoc.tar.xz -C bin
-          RETOC=$(find bin -name retoc -type f | head -1)
-          chmod +x "$RETOC"
-          "$RETOC" --version
-          for f in input/paks/*.utoc; do
-            echo "=== info $f"
-            "$RETOC" info "$f" 2>&1 | head -40 || true
-          done
-          echo "=== list global (head)"
-          "$RETOC" list input/paks/global.utoc 2>&1 | head -20 || true
-          echo "=== list MyProject (head)"
-          "$RETOC" list input/paks/MyProject-Windows.utoc 2>&1 | head -20 || true
-          echo "=== header dump"
-          python3 - <<'PY'
-          import glob, os, struct
-          for p in sorted(glob.glob("input/paks/*.utoc")):
-              sz = os.path.getsize(p)
-              b = open(p, "rb").read(200)
-              ver = b[16]
-              hdrsize = struct.unpack_from("<I", b, 20)[0]
-              entries = struct.unpack_from("<I", b, 24)[0]
-              blocks = struct.unpack_from("<I", b, 28)[0]
-              blockentrysize = struct.unpack_from("<I", b, 32)[0]
-              blocksize = struct.unpack_from("<I", b, 44)[0]
-              dirsize = struct.unpack_from("<I", b, 48)[0]
-              parts = struct.unpack_from("<I", b, 52)[0]
-              flags = b[80]
-              perfectseeds = struct.unpack_from("<I", b, 84)[0]
-              partsize = struct.unpack_from("<Q", b, 88)[0]
-              nohash = struct.unpack_from("<I", b, 96)[0]
-              print(p, "filesize", sz)
-              print("  magic", b[:16].hex())
-              print(f"  version={ver} hdrsize={hdrsize} entries={entries} blocks={blocks} blockentrysize={blockentrysize} blocksize={blocksize} dirsize={dirsize} partitions={parts}")
-              print(f"  flags={flags} perfectseeds={perfectseeds} partsize={partsize} chunksWithoutPerfectHash={nohash}")
-              print("  first160", b[:160].hex())
-          PY
+          df -h .
+          ls -l input/paks
 
       - name: Build exporter
         run: dotnet build cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release -v minimal
