@@ -10,6 +10,8 @@ env:
   CUE4PARSE_SKIP_NATIVE: "1"
   DOTNET_NOLOGO: "1"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DEMO_ASSET_ID: "913703212"
+  DEMO_REPO: "ytpdre/usmap-dump"
 
 jobs:
   export:
@@ -33,12 +35,29 @@ jobs:
           ls -l cue4/Mappings
 
       - name: Fetch demo package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p input out
-          curl -fL --retry 3 --retry-delay 5 -o input/demo.zip \
-            "https://github.com/ytpdre/CUE4Parse/releases/download/usmap-pipeline/marmalade-demo-win64.zip"
+          echo "resolve asset ${DEMO_ASSET_ID} from ${DEMO_REPO}"
+          curl -sS -f -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${DEMO_REPO}/releases/assets/${DEMO_ASSET_ID}" \
+            -o input/asset.json
+          python3 -c "import json;d=json.load(open('input/asset.json'));print('asset',d['name'],d['size'],d['state'])"
+          curl -fL --retry 3 --retry-delay 5 \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/octet-stream" \
+            -o input/demo.zip \
+            "https://api.github.com/repos/${DEMO_REPO}/releases/assets/${DEMO_ASSET_ID}"
           ls -l input/demo.zip
+          python3 -c "
+import hashlib,sys
+h=hashlib.sha256()
+with open('input/demo.zip','rb') as f:
+    for c in iter(lambda: f.read(1<<20), b''): h.update(c)
+print('sha256', h.hexdigest())
+"
 
       - name: Extract containers to ascii path
         run: |
@@ -79,4 +98,3 @@ jobs:
           path: |
             out/glb
             out/export.log
-          if-no-files-found: warn
