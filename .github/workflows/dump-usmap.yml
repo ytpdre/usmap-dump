@@ -2,6 +2,14 @@ name: dump-usmap
 on:
   workflow_dispatch:
     inputs:
+      tag_name:
+        description: "发布版本号 (例如: v1.0.0)"
+        required: true
+        default: "v1.0.0"
+      profile:
+        description: "Reserved for manual trigger"
+        type: boolean
+        default: false
       demo_asset:
         description: "Release asset name containing the Windows demo build"
         required: false
@@ -16,9 +24,9 @@ permissions:
 jobs:
   dump:
     runs-on: windows-latest
-    timeout-minutes: 120
+#    timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download demo build
         shell: pwsh
@@ -81,11 +89,20 @@ jobs:
 
       - name: Upload Dumper-7 Output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: softprops/action-gh-release@v3
+#        if: startsWith(github.ref, 'refs/tags/')
         with:
-          name: usmap-and-sdk
-          path: |
-            D:\upload_stage\Dumper7_Full_Output.zip
-            out
+          tag_name: ${{ inputs.tag_name }}
+          files: |
+            
+            **/*
+          
+          generate_release_notes: true
+    #    uses: actions/upload-artifact@v4
+  #      with:
+ #         name: usmap-and-sdk
+#          path: |
+#            D:\upload_stage\Dumper7_Full_Output.zip
+#            out
           if-no-files-found: warn
           compression-level: 0
