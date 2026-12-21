@@ -147,4 +147,5 @@ jobs:
           name: ue5ea-glb
           path: |
             out/
+            out/try_*/raw/**
             !out/try_*
