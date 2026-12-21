@@ -39,16 +39,28 @@ jobs:
           curl -fL --retry 3 --retry-delay 5 -o input/demo.zip \
             "https://github.com/ytpdre/CUE4Parse/releases/download/usmap-pipeline/marmalade-demo-win64.zip"
           ls -l input/demo.zip
-          unzip -q input/demo.zip -d input/demo
-          du -sh input/demo
-          find input/demo \( -name '*.utoc' -o -name '*.pak' \) | head -20
 
-      - name: Locate pak directory
+      - name: Extract containers to ascii path
         run: |
           set -euo pipefail
-          FIRST=$(find input/demo \( -name '*.utoc' -o -name '*.pak' \) | head -1)
-          echo "first container: $FIRST"
-          echo "PAKDIR=$(dirname "$FIRST")" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os, shutil, zipfile
+          os.makedirs("input/paks", exist_ok=True)
+          z = zipfile.ZipFile("input/demo.zip")
+          n = 0
+          for info in z.infolist():
+              if info.is_dir():
+                  continue
+              if not info.filename.lower().endswith((".utoc", ".ucas", ".pak")):
+                  continue
+              base = os.path.basename(info.filename)
+              with z.open(info) as src, open(os.path.join("input/paks", base), "wb") as dst:
+                  shutil.copyfileobj(src, dst, 1024 * 1024)
+              n += 1
+          print("extracted", n)
+          for f in sorted(os.listdir("input/paks")):
+              print(" ", f, os.path.getsize(os.path.join("input/paks", f)))
+          PY
 
       - name: Build exporter
         run: dotnet build cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release -v minimal
@@ -57,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- \
-            "$PAKDIR" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/glb" 2>&1 | tee out/export.log
+            "input/paks" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/glb" 2>&1 | tee out/export.log
 
       - name: Upload artifact
         if: always()
