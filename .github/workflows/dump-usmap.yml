@@ -79,9 +79,13 @@ jobs:
           Get-ChildItem "D:\game\demo\Windows" -Recurse -Filter "*.log" -ErrorAction SilentlyContinue | Select-Object -First 5 | Copy-Item -Destination out -Force -ErrorAction SilentlyContinue
           Get-ChildItem out -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload Dumper-7 Output
         if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: dumper-output
-          path: out
+          name: usmap-and-sdk
+          path: |
+            D:\upload_stage\Dumper7_Full_Output.zip
+            out
           if-no-files-found: warn
+          compression-level: 0
