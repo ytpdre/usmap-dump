@@ -96,7 +96,7 @@ jobs:
           files: |
             
     
-            **/Dumper7_Full_Output.zip
+            **/*.zip
           generate_release_notes: true
     #    uses: actions/upload-artifact@v4
   #      with:
