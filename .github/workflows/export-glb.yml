@@ -81,14 +81,38 @@ jobs:
           df -h .
           ls -l input/paks
 
+      - name: Convert to legacy pak
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          mkdir -p bin input/legacy
+          curl -sL -o bin/retoc.tar.xz https://github.com/trumank/retoc/releases/download/v0.1.5/retoc_cli-x86_64-unknown-linux-gnu.tar.xz
+          tar -xf bin/retoc.tar.xz -C bin
+          RETOC=$(find bin -name retoc -type f | head -1)
+          chmod +x "$RETOC"
+          "$RETOC" --version
+          echo "=== attempt: default"
+          "$RETOC" to-legacy input/paks input/legacy/legacy.pak 2>&1 | tail -30
+          if [ ! -s input/legacy/legacy.pak ]; then
+            for VER in Initial DirectoryIndex PerfectHash; do
+              echo "=== attempt: --override-toc-version $VER"
+              "$RETOC" --override-toc-version "$VER" to-legacy input/paks input/legacy/legacy.pak 2>&1 | tail -30
+              [ -s input/legacy/legacy.pak ] && break
+            done
+          fi
+          ls -l input/legacy || true
+
       - name: Build exporter
         run: dotnet build cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release -v minimal
 
       - name: Export GLB
         run: |
           set -euo pipefail
+          PAKDIR="input/paks"
+          if ls input/legacy/*.pak >/dev/null 2>&1; then PAKDIR="input/legacy"; fi
+          echo "[run] pakdir=$PAKDIR"
           dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- \
-            "input/paks" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/glb" 2>&1 | tee out/export.log
+            "$PAKDIR" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/glb" 2>&1 | tee out/export.log
 
       - name: Upload artifact
         if: always()
