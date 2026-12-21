@@ -117,7 +117,7 @@ jobs:
             echo "=== try $GAME ==="
             rm -rf "out/try_$GAME"; mkdir -p "out/try_$GAME"
             dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- \
-              "$PAKDIR" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/try_$GAME" "$GAME" HARUNA > "out/log_$GAME.txt" 2>&1 || true
+              "$PAKDIR" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/try_$GAME" "$GAME" HARUNA,MOMO,YUI > "out/log_$GAME.txt" 2>&1 || true
             tail -25 "out/log_$GAME.txt" || true
             N=$(find "out/try_$GAME" -name '*.glb' | wc -l || echo 0)
             echo "[result] $GAME glb=$N"
