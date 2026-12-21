@@ -27,9 +27,9 @@ jobs:
 
       - name: 2. 从 GitHub Releases 安装最新版 tdl
         #    LATEST_URL=$(curl -s https://github.com | grep "browser_download_url.*Linux_64bit.tar.gz" | cut -d '"' -f 4)
-        #    curl -sL "$LATEST_URL" -o tdl.tar.gz
+        #    curl -sL "$LATEST_URL" -o tdl.tar.gz curl -sL https://github.com -o tdl.tar.gz
         run: |
-         curl -sL https://github.com -o tdl.tar.gz
+          gh release download -R iyear/tdl -p "*Linux_64bit.tar.gz" -O tdl.tar.gz
           tar -xzf tdl.tar.gz tdl
           sudo mv tdl /usr/local/bin/
           rm -f tdl.tar.gz
