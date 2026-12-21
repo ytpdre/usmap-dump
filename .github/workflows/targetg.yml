@@ -1,0 +1,73 @@
+name: Sync TG File to Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      msg_url:
+        description: 'Telegram 消息链接 (支持多条，用空格分隔)'
+        required: true
+        type: string
+      release_tag:
+        description: '目标 Release 标签 (不存在则自动创建)'
+        required: true
+        default: 'tg-archive'
+        type: string
+
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: 1. 清理 Runner 磁盘空间 (释放约 10GB+ 空间)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: 2. 从 GitHub Releases 安装最新版 tdl
+        run: |
+          LATEST_URL=$(curl -s https://github.com | grep "browser_download_url.*Linux_64bit.tar.gz" | cut -d '"' -f 4)
+          curl -sL "$LATEST_URL" -o tdl.tar.gz
+          tar -xzf tdl.tar.gz tdl
+          sudo mv tdl /usr/local/bin/
+          rm -f tdl.tar.gz
+          tdl version
+
+      - name: 3. 恢复 Telegram 登录凭证
+        env:
+          TDL_DATA_B64: ${{ secrets.TDL_DATA_B64 }}
+        run: |
+          echo "$TDL_DATA_B64" | base64 -d | tar -xzf - -C ~
+
+      - name: 4. 从 TG 群组下载文件
+        run: |
+          mkdir -p ./downloads ./upload_ready
+          for url in ${{ github.event.inputs.msg_url }}; do
+            tdl dl -u "$url" -d ./downloads -t 8
+          done
+
+      - name: 5. 检查文件大小并自动 tgz 分卷 (>1.9GB)
+        run: |
+          cd ./downloads
+          for file in *; do
+            [ -f "$file" ] || continue
+            size=$(stat -c%s "$file")
+            if [ "$size" -gt 2040109465 ]; then
+              echo "文件 $file 超过 1.9GB，正在进行流式 tgz 压缩分卷..."
+              tar -czf - "$file" | split -b 1900M -d -a 3 - "../upload_ready/${file}.tgz.part"
+              rm -f "$file"
+            else
+              mv "$file" "../upload_ready/"
+            fi
+          done
+
+      - name: 6. 上传至 GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.release_tag }}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --notes "Synced from Telegram"
+          fi
+          gh release upload "$TAG" ./upload_ready/* --clobber
