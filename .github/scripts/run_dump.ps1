@@ -41,6 +41,38 @@ public class WinEnum {
 }
 "@
 
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class Con {
+    public delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] public static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr l);
+    public static string All(uint wantPid) {
+        var sb2 = new StringBuilder();
+        EnumWindows((h, l) => {
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            if (pid != wantPid) return true;
+            var cn = new StringBuilder(256); GetClassNameW(h, cn, 256);
+            var tx = new StringBuilder(4096); GetWindowTextW(h, tx, 4096);
+            sb2.AppendLine("WIN " + cn.ToString() + " [" + tx.ToString() + "]");
+            EnumChildWindows(h, (c, l2) => {
+                var t2 = new StringBuilder(4096); GetWindowTextW(c, t2, 4096);
+                var c2 = new StringBuilder(256); GetClassNameW(c, c2, 256);
+                if (t2.Length > 0) sb2.AppendLine("  CH " + c2.ToString() + " [" + t2.ToString() + "]");
+                return true;
+            }, IntPtr.Zero);
+            return true;
+        }, IntPtr.Zero);
+        return sb2.ToString();
+    }
+}
+"@
+
 function Show-Windows($tag, $procId) {
     try {
         $items = [WinEnum]::Texts([uint32]$procId)
@@ -66,22 +98,34 @@ function Show-LogTail($tag, $n) {
 }
 function Find-Output {
     Write-Host "  -- searching dumper output --"
-    $dirs = @()
-    foreach ($root in @("C:\", "D:\")) {
-        $dirs += Get-ChildItem -Path $root -Filter "Dumper-7*" -Directory -Recurse -Depth 3 -ErrorAction SilentlyContinue
-    }
-    foreach ($d in $dirs) {
-        Write-Host "  dir $($d.FullName)"
-        Get-ChildItem $d.FullName -File -ErrorAction SilentlyContinue | Select-Object -First 12 | ForEach-Object { Write-Host "    file $($_.Name) $($_.Length)" }
+    foreach ($root in @("C:\Dumper-7", "D:\game\demo\Windows")) {
+        if (Test-Path -LiteralPath $root) {
+            $items = Get-ChildItem -LiteralPath $root -Recurse -ErrorAction SilentlyContinue
+            Write-Host "  tree $root : $($items.Count) entries"
+            $items | Select-Object -First 40 | ForEach-Object {
+                Write-Host ("    {0} {1}" -f $_.FullName, $(if($_.PSIsContainer){"<DIR>"}else{$_.Length}))
+            }
+        }
     }
     $maps = @()
-    foreach ($root in @("D:\", "C:\Users", $bin)) {
+    foreach ($root in @("C:\", "D:\")) {
         $maps += Get-ChildItem -Path $root -Filter "*.usmap" -File -Recurse -ErrorAction SilentlyContinue
     }
-    foreach ($m in $maps) { Write-Host "  usmap $($m.FullName) $($m.Length)" }
-    return ($maps | Select-Object -First 1)
+    foreach ($m in $maps) { Write-Host "  USMAP $($m.FullName) $($m.Length)" }
+    if ($maps) { return ($maps | Sort-Object Length -Descending | Select-Object -First 1) }
+    # 任何非空的新生成文件也视为线索
+    $any = Get-ChildItem "C:\Dumper-7" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | Sort-Object Length -Descending
+    if ($any) { Write-Host "  clue files in C:\Dumper-7:"; $any | Select-Object -First 15 | ForEach-Object { Write-Host "    $($_.FullName) $($_.Length)" } }
+    return $null
 }
-
+function Dump-ConsoleText($procId) {
+    Write-Host "  -- dumper console text pid=$procId --"
+    try {
+        Write-Host ([Con]::All([uint32]$procId))
+    } catch { Write-Host "  console text failed: $_" }
+    $dl = Get-ChildItem "C:\Dumper-7" -Recurse -Include *.log,*.txt,*.ini -File -ErrorAction SilentlyContinue
+    foreach ($f in $dl) { Write-Host "  --- $($f.FullName) ---"; Get-Content $f.FullName -Tail 40 | ForEach-Object { Write-Host "    $_" } }
+}
 Write-Host "=== 0. runtime prerequisites ==="
 $choco = Get-Command choco.exe -ErrorAction SilentlyContinue
 if ($choco) {
@@ -157,13 +201,13 @@ for ($j = 1; $j -le 60; $j++) {
     $mods = @()
     if ($al) { try { $mods = $al.Modules | Where-Object { $_.ModuleName -like "Dumper*" } | ForEach-Object { $_.ModuleName } } catch {} }
     if ($j % 2 -eq 0) { Write-Host ("  hold t=+{0}s alive={1} ws={2}MB dumpermod={3}" -f ($j*5), ($al -ne $null), $(if($al){[int]($al.WorkingSet64/1MB)}else{0}), ($(if($mods){$mods -join "|"}else{"none"}))) }
-    if ($j -eq 4 -or $j -eq 20) { Show-Windows "post" $target.Id }
+    if ($j -eq 3 -or $j -eq 12) { Show-Windows "post" $target.Id; Dump-ConsoleText $target.Id }
     # 模拟热键：Insert / F2 / End / Home / Delete / ScrollLock
     if ($j % 4 -eq 0 -and $al) {
-        foreach ($vk in @(0x2D, 0x71, 0x23, 0x24, 0x2E, 0x91)) { try { [Keys]::Tap([byte]$vk) } catch {} }
-        Write-Host "  sent hotkeys Insert/F2/End/Home/Delete/ScrollLock"
+        foreach ($vk in @(0x2D, 0x71, 0x23, 0x24, 0x0D, 0x20, 0x70)) { try { [Keys]::Tap([byte]$vk) } catch {} }
+        Write-Host "  sent hotkeys Insert/F2/End/Home/Enter/Space/F1"
     }
-    if ($j % 6 -eq 0) { $f = Find-Output; if ($f) { $hit = $f; break } }
+    if ($j % 3 -eq 0) { $f = Find-Output; if ($f) { $hit = $f; break } }
     if (-not $al) { Write-Host "  engine exited at +$($j*5)s"; break }
 }
 Save-Log "postinject"
