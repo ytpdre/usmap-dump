@@ -1,0 +1,91 @@
+name: convert-tex
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '目标 release tag'
+        required: false
+        default: 'emilia-gltf-20261222'
+      src_tag:
+        description: '原始资产所在 release tag'
+        required: false
+        default: 'emilia-playroom-b12645272-20261222'
+      quality:
+        description: 'WebP 质量'
+        required: false
+        default: '85'
+      max_size:
+        description: '最长边限制（0=原尺寸）'
+        required: false
+        default: '2048'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: convert-tex
+
+jobs:
+  tex:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境准备
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full
+          python3 -m pip install --quiet pillow
+          python3 -c "import PIL; print('pillow', PIL.__version__)"
+          df -h /
+
+      - name: 下载贴图分卷
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dl ext outwebp
+          gh release download "${{ inputs.src_tag }}" -R "$GITHUB_REPOSITORY" \
+            -p 'Emilia_PLAYROOM_tex.7z.*' -D dl
+          ls -l dl
+          df -h /
+
+      - name: 解包
+        run: |
+          7z x dl/Emilia_PLAYROOM_tex.7z.001 -oext -y -bb0
+          find ext -name '*.png' | wc -l
+          du -sh ext
+          df -h /
+
+      - name: PNG 转 WebP
+        run: |
+          python3 tools/gltf/png2webp.py --src ext --out outwebp \
+            --quality "${{ inputs.quality }}" --max-size "${{ inputs.max_size }}" --workers 4
+          ls outwebp | head
+          du -sh outwebp
+          df -h /
+
+      - name: 打包
+        run: |
+          cd outwebp
+          find . -type f | wc -l
+          du -sh .
+          7z a -t7z -mx=1 -v1500m -ms=off ../Emilia_PLAYROOM_webp.7z . -bb0
+          cd ..
+          ls -l Emilia_PLAYROOM_webp.7z*
+          df -h /
+
+      - name: 上传到 releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag }}"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" -t "Emilia's PLAYROOM glTF $TAG" -n "glTF/GLB + WebP 贴图"
+          for f in Emilia_PLAYROOM_webp.7z*; do
+            [ -f "$f" ] || continue
+            echo "upload $f"
+            gh release upload "$TAG" "$f" -R "$GITHUB_REPOSITORY" --clobber
+          done
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[] | "\(.name) \(.size)"'
