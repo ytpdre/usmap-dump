@@ -272,7 +272,7 @@ async function selectMesh(m){
     $('#hTitle').textContent = m.title;
     $('#hMeta').textContent =
       `${(m.bytes/1048576).toFixed(2)} MB · ${fmt(m.verts)} 顶点 · ${fmt(m.tris)} 三角 · `
-      + `${m.bones} 骨 · ${m.materials.length} 材质 · 组 ${m.bone_sig}`;
+      + `${m.bones} 骨 · ${m.materials ?? m.mats ?? 0} 材质 · 组 ${m.bone_sig}`;
     $('#hWarn').textContent = (m.anims && m.anims.length) ? ''
       : '该模型骨骼集合无匹配动画，只能静态查看';
 
