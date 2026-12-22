@@ -36,7 +36,7 @@ jobs:
       - name: Clone CUE4Parse fork
         run: |
           set -euo pipefail
-          git clone --depth 1 https://github.com/ytpdre/CUE4Parse.git cue4
+          git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
           ls cue4/tools/Ue5eaExport
           ls -l cue4/Mappings
 
