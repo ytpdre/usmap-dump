@@ -1,0 +1,96 @@
+# 历史中间产物留档清单（清理前快照）
+
+本表在清理前记录 workspace 下所有 >20 MB 中间文件的路径、大小与 SHA256，供追溯。对应的最终交付物已在此前的 Releases 中（AtomGit `aztcd/motion` / GitHub `ytpdre/usmap-dump`）。
+
+| # | 路径（相对 workspace） | 字节 | SHA256 |
+|---|---|---|---|
+| 1 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar` | 1,196,636,160 | `1f9f72beacb53f07…` |
+| 2 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/sdk.tar.gz` | 212,914,476 | `5bf340ba6acb314c…` |
+| 3 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.linux-x64/8.0.11/Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.linux-x64.nupkg` | 150,459,075 | `b39bab2d81af9849…` |
+| 4 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-unpacked-uasset-20261221.tar.gz` | 116,928,404 | `d87741b48af6d347…` |
+| 5 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p010` | 104,857,600 | `66e6d22455a809f4…` |
+| 6 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p009` | 104,857,600 | `dc972a16fcd2fe8b…` |
+| 7 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p008` | 104,857,600 | `b29a0238d03b0b11…` |
+| 8 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p007` | 104,857,600 | `2853ab5257805d3c…` |
+| 9 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p006` | 104,857,600 | `4ff26bf11449c3e2…` |
+| 10 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p005` | 104,857,600 | `502cb71390f8d4c1…` |
+| 11 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p004` | 104,857,600 | `90b2e5681d079459…` |
+| 12 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p003` | 104,857,600 | `bb4136565baf893a…` |
+| 13 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p002` | 104,857,600 | `e8c3b4ed0b0267ba…` |
+| 14 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p001` | 104,857,600 | `4923de5b7946c95f…` |
+| 15 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p000` | 104,857,600 | `b08834c95b99ad3f…` |
+| 16 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.linux-x64/8.0.11/tools/bin/clang-16` | 104,020,648 | `c72e3c07c404820c…` |
+| 17 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/gd_transcend/data/9ba626afa44a3aa3.patch_2.gpu_resources` | 96,760,336 | `bc16d3a8cbe571e1…` |
+| 18 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/dl/inner/Akari-Transcend/Addon/9ba626afa44a3aa3.patch_2.gpu_resources` | 96,760,336 | `bc16d3a8cbe571e1…` |
+| 19 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/acttest/data/Akari-Transcend/inner/Addon/9ba626afa44a3aa3.patch_2.gpu_resources` | 96,760,336 | `bc16d3a8cbe571e1…` |
+| 20 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/acttest/data/Akari-Transcend/data/9ba626afa44a3aa3.patch_2.gpu_resources` | 96,760,336 | `bc16d3a8cbe571e1…` |
+| 21 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Cache.linux-x64/8.0.11/Microsoft.NET.Runtime.Emscripten.3.1.34.Cache.linux-x64.nupkg` | 76,620,288 | `67271b704772a540…` |
+| 22 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/dl/Akari_HD2Mod_IAS.zip` | 65,221,358 | `fb99a52a5058559a…` |
+| 23 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.linux-x64/8.0.11/tools/bin/wasm-ld` | 64,146,368 | `f86fa8c6d650b4d1…` |
+| 24 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/output/akari_textures_v4.zip` | 60,490,850 | `758a4f413cd3abcb…` |
+| 25 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/output/akari_textures_v3.zip` | 60,372,386 | `7e96084cad9532cb…` |
+| 26 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/FirstPersonBP/Maps/FirstPersonExampleMap_BuiltData.ubulk` | 54,444,032 | `72885e1dc855e205…` |
+| 27 | `conv_0cf9428f0e6a473bb3f7378aa9869799/temp/probe/test50.bin` | 52,428,800 | `b9a1189c10ff53a7…` |
+| 28 | `conv_0cf9428f0e6a473bb3f7378aa9869799/temp/sdgb/xml.pack.bin.raw` | 50,735,497 | `d056fe50f13f491d…` |
+| 29 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/output/ue5ea-characters-textured-all/ue5ea-characters-glb-all-20261221.zip` | 46,539,130 | `b5f841e7186074f0…` |
+| 30 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/hw2/.git/objects/pack/pack-19c73a903e585ef46f2b485e6f4bab6ff62c2731.pack` | 44,433,649 | `a3ba15c4c258cb86…` |
+| 31 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/motion-ue5ea-ubulk-20261221.tar.p011` | 43,202,560 | `2613e7989a305a8a…` |
+| 32 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.linux-x64/8.0.11/tools/bin/llvm-dwp` | 42,318,640 | `175497d07e9fec49…` |
+| 33 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/sdk/8.0.404/FSharp/FSharp.Compiler.Service.dll` | 41,073,664 | `af613e7f2373f3b4…` |
+| 34 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/tools/dotnet/sdk/8.0.428/FSharp/FSharp.Compiler.Service.dll` | 41,073,664 | `00d855a9de428ef5…` |
+| 35 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/output/Akari_Transcend_skin_rgb.glb` | 40,664,188 | `e00379dd020db33d…` |
+| 36 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/output/Akari_Transcend_skin.glb` | 40,634,108 | `bd82f6d56d7efbf5…` |
+| 37 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/dl/fd/filediver-cli/filediver` | 40,459,758 | `17c59cca056f171b…` |
+| 38 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Node.linux-x64/8.0.11/tools/bin/node` | 33,643,016 | `c15e063b87ff2faa…` |
+| 39 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/ua/plain/Engine/Content/EngineMaterials/DefaultBloomKernel.uasset` | 33,555,288 | `683b94665bf6e4ab…` |
+| 40 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/cdp-prof-adapt2/Default/Cache/Cache_Data/sqldb1-wal` | 31,402,672 | `8292b61565be92b3…` |
+| 41 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/output/Akari_albedo_textures.zip` | 30,339,302 | `16b586f4dfe72159…` |
+| 42 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/ua/plain/MyProject/Content/MIKAN/MIKAN.uasset` | 30,311,112 | `65c82033fc215ef4…` |
+| 43 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/dl/outer/Akari-Transcend.zip` | 30,203,429 | `81783bc2f3ff9809…` |
+| 44 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/acttest/data/Akari-Transcend/source.zip` | 30,203,429 | `81783bc2f3ff9809…` |
+| 45 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/output/Akari_Transcend_tex.glb` | 28,891,336 | `3934d35b2fa41c0c…` |
+| 46 | `conv_1e89255717d44b0cb1c20fedbeff2d93/output/network2-site-20261221h.zip` | 28,710,549 | `e164b7f6809df0ac…` |
+| 47 | `conv_1e89255717d44b0cb1c20fedbeff2d93/output/network2-site.zip` | 28,673,174 | `b9bdf3b055f89c14…` |
+| 48 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/cdp-prof-diag/Default/Cache/Cache_Data/sqldb2-wal` | 28,197,312 | `e90bb288f1801e06…` |
+| 49 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/cdp-prof-adapt/Default/Cache/Cache_Data/sqldb0-wal` | 28,127,272 | `7a817d2525a1ff1d…` |
+| 50 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.linux-x64/8.0.11/tools/bin/llvm-objdump` | 27,156,920 | `b19e673719eb77f3…` |
+| 51 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/cdp-prof-quality/Default/Cache/Cache_Data/sqldb1-wal` | 26,648,192 | `b344f9522aedbac4…` |
+| 52 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/ua/plain/MyProject/Content/FirstPersonBP/Maps/FirstPersonExampleMap_BuiltData.uasset` | 25,646,323 | `2984cd9963beba2f…` |
+| 53 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.linux-x64/8.0.11/tools/bin/llvm-nm` | 25,122,048 | `bdbcb7d43d6b4379…` |
+| 54 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.linux-x64/8.0.11/tools/bin/llvm-ranlib` | 25,039,160 | `0acb374729d41276…` |
+| 55 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.linux-x64/8.0.11/tools/bin/llvm-ar` | 25,039,160 | `0acb374729d41276…` |
+| 56 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/cdp-prof-adapt/Default/Cache/Cache_Data/sqldb2-wal` | 24,654,112 | `645ec710a80b3983…` |
+| 57 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/ua/plain/MyProject/Content/LAPUN/LAPIN.uasset` | 24,254,538 | `04386845d9d12ac6…` |
+| 58 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/cdp-prof-adapt2/Default/Cache/Cache_Data/sqldb0-wal` | 23,747,712 | `30eeb6d6ddea8b8c…` |
+| 59 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.linux-x64/8.0.11/tools/bin/llvm-dwarfdump` | 23,025,360 | `beedb6d3bc0e8712…` |
+| 60 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/gd_transcend/data/9ba626afa44a3aa3.patch_0.gpu_resources` | 22,907,846 | `2dbba6e412ae1ede…` |
+| 61 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/dl/inner/Akari-Transcend/Addon/9ba626afa44a3aa3.patch_0.gpu_resources` | 22,907,846 | `2dbba6e412ae1ede…` |
+| 62 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/acttest/data/Akari-Transcend/inner/Addon/9ba626afa44a3aa3.patch_0.gpu_resources` | 22,907,846 | `2dbba6e412ae1ede…` |
+| 63 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/acttest/data/Akari-Transcend/data/9ba626afa44a3aa3.patch_0.gpu_resources` | 22,907,846 | `2dbba6e412ae1ede…` |
+| 64 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/gd_splash/data/9ba626afa44a3aa3.patch_2.gpu_resources` | 22,413,808 | `ba84cfab14eb4a64…` |
+| 65 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/gd_original/data/9ba626afa44a3aa3.patch_2.gpu_resources` | 22,413,808 | `783dead662c54674…` |
+| 66 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/dl/inner/Akari-Splash/Addon/9ba626afa44a3aa3.patch_2.gpu_resources` | 22,413,808 | `ba84cfab14eb4a64…` |
+| 67 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/dl/inner/Akari-Original/Addon/9ba626afa44a3aa3.patch_2.gpu_resources` | 22,413,808 | `783dead662c54674…` |
+| 68 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/dl/gd_original/data/9ba626afa44a3aa3.patch_2.gpu_resources` | 22,413,808 | `783dead662c54674…` |
+| 69 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/acttest/data/Akari-Splash/inner/Addon/9ba626afa44a3aa3.patch_2.gpu_resources` | 22,413,808 | `ba84cfab14eb4a64…` |
+| 70 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/acttest/data/Akari-Splash/data/9ba626afa44a3aa3.patch_2.gpu_resources` | 22,413,808 | `ba84cfab14eb4a64…` |
+| 71 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/acttest/data/Akari-Original/inner/Addon/9ba626afa44a3aa3.patch_2.gpu_resources` | 22,413,808 | `783dead662c54674…` |
+| 72 | `conv_f1ee0ba705e844d28ce1e80932c1c5cb/temp/acttest/data/Akari-Original/data/9ba626afa44a3aa3.patch_2.gpu_resources` | 22,413,808 | `783dead662c54674…` |
+| 73 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Interior/Textile/Textures/T_TextileStriped_N.ubulk` | 22,364,160 | `fc6e671749bb3be5…` |
+| 74 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Interior/Textile/Textures/T_TextilePlain_N.ubulk` | 22,364,160 | `fc6e671749bb3be5…` |
+| 75 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Interior/Textile/Textures/T_HerringboneChecker_N.ubulk` | 22,364,160 | `10250c920c9a3367…` |
+| 76 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Interior/Textile/Textures/T_Fabric_Velvet_01_N.ubulk` | 22,364,160 | `4974f5bc9444009c…` |
+| 77 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Interior/Leather/Textures/T_Leather_06_N.ubulk` | 22,364,160 | `b5ac4935c88b03a2…` |
+| 78 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Exterior/Rubber/Textures/T_Tire_Sidewall_N.ubulk` | 22,364,160 | `5bfef3f83cd41309…` |
+| 79 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Exterior/Metal/Textures/T_Metal_Steel_N.ubulk` | 22,364,160 | `dae7fffe995bc233…` |
+| 80 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Exterior/Metal/Textures/T_MetalWear_Wear01_N.ubulk` | 22,364,160 | `11e106f9650e5328…` |
+| 81 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Exterior/Metal/Textures/T_MetalWear_Lines_N.ubulk` | 22,364,160 | `2a5494eaa7c0c5d6…` |
+| 82 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Exterior/Metal/Textures/T_MetalWear_Frosted_N.ubulk` | 22,364,160 | `ec6211b236335224…` |
+| 83 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Exterior/CarPaint/Textures/T_OrangePeel_N.ubulk` | 22,364,160 | `f2b7a930a2280e7e…` |
+| 84 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Exterior/CarPaint/Textures/T_Flakes_D3_Normal.ubulk` | 22,364,160 | `f4eb72468929b259…` |
+| 85 | `conv_a7c1e9e0e668495fbe7fd32f60d9b976/temp/texget/bulk/MyProject/Content/AutomotiveMaterials/Materials/Exterior/CarPaint/Textures/T_Flakes_D3_Data.ubulk` | 22,364,160 | `22f5812e987631bd…` |
+| 86 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/tools/packs/Microsoft.NETCore.App.Runtime.Mono.browser-wasm/8.0.11/Microsoft.NETCore.App.Runtime.Mono.browser-wasm.nupkg` | 21,985,209 | `38243edd4fffd787…` |
+| 87 | `conv_c3c9a43cae974aefaf5bfd484c5dbf2b/temp/prof5/Default/Cache/Cache_Data/sqldb1-wal` | 21,592,952 | `4f1f28872604bbf5…` |
+| 88 | `conv_f3d55e1bc9044ce8abdfba6170cfd6fc/temp/cdp-prof-quality/Default/Cache/Cache_Data/sqldb0-wal` | 21,518,792 | `8d1552a341e98729…` |
+
+合计 88 个文件，5,448,070,752 字节（5.07 GiB）。
