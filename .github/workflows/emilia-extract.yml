@@ -1,0 +1,99 @@
+name: Emilia Extract (UE5 IoStore)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "scan | anim | mesh"
+        required: true
+        default: "scan"
+      limit:
+        description: "max objects to export, 0 = unlimited"
+        required: false
+        default: "0"
+      filter:
+        description: "substring filter on package path"
+        required: false
+        default: ""
+      tag:
+        description: "atomgit release tag holding the paks"
+        required: false
+        default: "emilia-paks-20261222"
+
+permissions:
+  contents: write
+
+env:
+  CUE4PARSE_SKIP_NATIVE: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  BASE_URL: https://atomgit.com/aztcd/motion/releases/download
+  UCAS_SHA: 4df75aaa5aec42bae0c4c4522106c75b91bee7a0ae35920521de35bb6eb7c0d3
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Clone CUE4Parse fork
+        run: |
+          set -euo pipefail
+          git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
+          ls cue4/CUE4Parse-Conversion | head
+          ls -l cue4/Mappings
+
+      - name: Fetch IoStore container
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          mkdir -p input/paks
+          seq -f "%03g" 0 46 > parts.txt
+          cat parts.txt | xargs -P 6 -I{} sh -c 'curl -fsSL --retry 3 --retry-delay 3 -o input/paks/ucas.part{} '"$BASE_URL"'/$TAG/ucas.part{}'
+          for f in EmiliasPLAYROOM-Windows.utoc EmiliasPLAYROOM-Windows.pak global.ucas global.utoc; do
+            curl -fsSL --retry 3 -o "input/paks/$f" "$BASE_URL/$TAG/$f"
+          done
+          ls -l input/paks | head -5
+          ls input/paks | wc -l
+
+      - name: Reassemble ucas
+        run: |
+          set -euo pipefail
+          cd input/paks
+          cat $(ls ucas.part* | sort) > EmiliasPLAYROOM-Windows.ucas
+          rm -f ucas.part*
+          SIZE=$(stat -c%s EmiliasPLAYROOM-Windows.ucas)
+          echo "ucas size=$SIZE"
+          echo "$UCAS_SHA  EmiliasPLAYROOM-Windows.ucas" | sha256sum -c -
+          ls -l
+          df -h .
+
+      - name: Build exporter
+        run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
+
+      - name: Run
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+            input/paks cue4/Mappings/MyProject-5.0.0-16433597.usmap out \
+            "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" 2>&1 | tee out/run.log | tail -120
+          echo "=== out tree ==="
+          find out -type f | head -50
+          du -sh out
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-${{ inputs.mode }}-${{ github.run_number }}
+          path: out/
+          retention-days: 7
