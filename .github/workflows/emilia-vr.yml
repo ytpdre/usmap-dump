@@ -73,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import glob, os, hashlib
+          import glob, os
           def join(parts, out):
               parts = sorted(parts)
               with open(out, 'wb') as w:
@@ -83,27 +83,41 @@ jobs:
                               b = r.read(1 << 20)
                               if not b: break
                               w.write(b)
-              print(out, os.path.getsize(out), hashlib.sha256(open(out,'rb').read()).hexdigest()[:16])
+              print('joined', out, os.path.getsize(out))
               return out
           j1 = join(glob.glob('vr/001/*part*'), 'vr/CV.001.tgz')
           j2 = join(glob.glob('vr/002/*part*'), 'vr/CV.002.tgz')
           c3 = sorted(glob.glob('vr/003/*'))[0]
-          total = 'vr/VR.tgz'
-          with open(total, 'wb') as w:
+          print('part3', c3, os.path.getsize(c3))
+          with open('vr/VR.tgz', 'wb') as w:
               for p in [j1, j2, c3]:
                   with open(p, 'rb') as r:
                       while True:
                           b = r.read(1 << 20)
                           if not b: break
                           w.write(b)
-          print('assembled', os.path.getsize(total))
+          print('assembled', os.path.getsize('vr/VR.tgz'))
+          for f in ['vr/CV.001.tgz', 'vr/CV.002.tgz', c3, 'vr/VR.tgz']:
+              with open(f, 'rb') as r: head = r.read(512)
+              print('head', f, head[:8].hex(), repr(head[:16]))
           PY
-          df -h /
+          file vr/CV.001.tgz vr/CV.002.tgz vr/VR.tgz || true
+          sudo apt-get update -qq >/dev/null 2>&1 || true
+          sudo apt-get install -y -qq p7zip-full zstd >/dev/null 2>&1 || true
           mkdir -p vrx
-          tar xzf vr/VR.tgz -C vrx
-          echo "=== top level ==="
-          find vrx -maxdepth 3 -type d | head -40
-          echo "=== pak-like files ==="
+          ok=0
+          for mode in "tar xzf vr/VR.tgz -C vrx" "tar xf vr/VR.tgz -C vrx" "7z x -y -ovrx vr/VR.tgz" "zstd -dc vr/VR.tgz | tar xf - -C vrx"; do
+            echo "--- trying: $mode"
+            if eval "$mode" 2>&1 | tail -5; then
+              n=$(find vrx -type f | wc -l)
+              echo "files=$n"
+              if [ "$n" -gt 0 ]; then ok=1; break; fi
+            fi
+          done
+          echo "extract_ok=$ok"
+          echo "=== top dirs ==="
+          find vrx -maxdepth 3 -type d | head -30
+          echo "=== pak-like ==="
           find vrx -type f \( -name "*.ucas" -o -name "*.utoc" -o -name "*.pak" \) -printf "%s\t%p\n" | sort -rn | head -20
           df -h /
 
