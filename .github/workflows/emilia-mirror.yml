@@ -1,0 +1,51 @@
+name: emilia-mirror
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: '要镜像到 AtomGit 的 GitHub Release tag（逗号分隔）'
+        required: true
+        default: 'emilia-gltf-v4-20261222'
+      chunk_mb:
+        description: '大文件分片大小 MB（> 该值则切片）'
+        required: false
+        default: '48'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: emilia-mirror
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 逐 tag 下载并镜像
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ -z "${ATOMGIT_TOKEN:-}" ]; then echo "missing ATOMGIT_TOKEN secret"; exit 1; fi
+          export CHUNK_BYTES=$(( ${{ inputs.chunk_mb }} * 1024 * 1024 ))
+          mkdir -p .github/scripts
+          for TAG in $(echo "${{ inputs.tags }}" | tr ',' ' '); do
+            echo "=== mirror $TAG ==="
+            rm -rf dist && mkdir -p dist
+            gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist --clobber || true
+            n=$(find dist -type f | wc -l)
+            echo "assets downloaded: $n"
+            if [ "$n" -eq 0 ]; then echo "skip $TAG (no assets)"; continue; fi
+            TAG="$TAG" python3 .github/scripts/atomgit_mirror.py || echo "mirror $TAG encountered errors"
+            rm -rf dist
+          done
+
+      - name: 汇总
+        if: always()
+        run: |
+          echo "done"; df -h /
