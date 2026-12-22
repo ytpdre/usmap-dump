@@ -1,0 +1,153 @@
+name: emilia-gltf-full
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '目标 release tag'
+        required: false
+        default: 'emilia-gltf-v2-20261222'
+      src_tag:
+        description: '原始资产所在 release tag'
+        required: false
+        default: 'emilia-playroom-b12645272-20261222'
+      quality:
+        description: 'WebP 质量'
+        required: false
+        default: '85'
+      max_size:
+        description: '贴图最长边（0=原尺寸）'
+        required: false
+        default: '2048'
+      workers:
+        description: '转换并发'
+        required: false
+        default: '4'
+      previews:
+        description: '预览图模型数量'
+        required: false
+        default: '6'
+      limit:
+        description: '每类样本数（0=全量）'
+        required: false
+        default: '0'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: emilia-gltf-full
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境准备
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full
+          python3 -m pip install --quiet pillow
+          python3 -c "import PIL; print('pillow', PIL.__version__)"
+          nproc; free -g; df -h /
+
+      - name: 清理 runner 冗余
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: 下载源资产
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dl
+          gh release download "${{ inputs.src_tag }}" -R "$GITHUB_REPOSITORY" \
+            -p 'Emilia_PLAYROOM_skm_psk.7z' -p 'Emilia_PLAYROOM_anim_psa.7z' -D dl
+          gh release download "${{ inputs.src_tag }}" -R "$GITHUB_REPOSITORY" \
+            -p 'Emilia_PLAYROOM_tex.7z.*' -D dl
+          ls -l dl
+          df -h /
+
+      - name: 解包 mesh / anim
+        run: |
+          7z x dl/Emilia_PLAYROOM_skm_psk.7z -oext -y -bb0 > /dev/null
+          7z x dl/Emilia_PLAYROOM_anim_psa.7z -oext -y -bb0 > /dev/null
+          echo "pskx=$(find ext -name '*.psk*' | wc -l) psa=$(find ext -name '*.psa' | wc -l)"
+          du -sh ext
+          df -h /
+
+      - name: 解包贴图
+        run: |
+          7z x dl/Emilia_PLAYROOM_tex.7z.001 -oext_tex -y -bb0 > /dev/null
+          echo "png=$(find ext_tex -name '*.png' | wc -l)"
+          du -sh ext_tex
+          rm -f dl/Emilia_PLAYROOM_tex.7z.*
+          df -h /
+
+      - name: PNG 转 WebP
+        run: |
+          python3 tools/gltf/png2webp.py --src ext_tex --out outwebp \
+            --quality "${{ inputs.quality }}" --max-size "${{ inputs.max_size }}" --workers 4
+          du -sh outwebp
+          rm -rf ext_tex
+          df -h /
+
+      - name: PSK/PSA 转 GLB（内嵌 WebP 贴图）
+        run: |
+          python3 tools/gltf/convert.py --psk-dir ext --psa-dir ext --tex-dir outwebp \
+            --out out/gltf --limit "${{ inputs.limit }}" --workers "${{ inputs.workers }}"
+          du -sh out/gltf
+          df -h /
+
+      - name: 生成预览图
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          m = json.load(open('out/gltf/manifest.json'))
+          os.makedirs('out/previews', exist_ok=True)
+          n = int("${{ inputs.previews }}")
+          picked = [x for x in m['meshes'] if x.get('compatible_anims')][:n]
+          if len(picked) < n:
+              picked += [x for x in m['meshes'] if x not in picked][:n - len(picked)]
+          for x in picked:
+              name = os.path.basename(x['out'])[:-4]
+              p = os.path.join('out/gltf', x['out'])
+              for view, yaw in (('front', '20'), ('side', '95')):
+                  subprocess.run(['python3', 'tools/gltf/render_tex.py', p,
+                                  'out/previews/%s_%s.png' % (name, view), '420', '620', yaw], check=False)
+          print('previews:', len(os.listdir('out/previews')))
+          PY
+
+      - name: 清理源资产
+        if: always()
+        run: |
+          rm -rf ext dl outwebp || true
+          df -h /
+
+      - name: 打包
+        run: |
+          cd out
+          find . -type f | wc -l
+          du -sh .
+          7z a -t7z -mx=5 -v1500m -ms=off ../Emilia_PLAYROOM_gltf_full.7z . -bb0
+          cd ..
+          ls -l Emilia_PLAYROOM_gltf_full.7z*
+          df -h /
+
+      - name: 上传到 releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag }}"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+              -t "Emilia's PLAYROOM glTF 全量（贴图内嵌）$TAG" \
+              -n "PSK/PSKX -> GLB（蒙皮 + 内嵌 WebP 贴图）+ PSA -> 动画 GLB + manifest.json（骨骼配对索引）+ viewer.html（three.js 单页查看器）+ previews 预览图。解包后用浏览器打开 out/gltf/viewer.html 即可浏览全部模型并试播匹配动画。"
+          for f in Emilia_PLAYROOM_gltf_full.7z*; do
+            [ -f "$f" ] || continue
+            echo "upload $f"
+            gh release upload "$TAG" "$f" -R "$GITHUB_REPOSITORY" --clobber
+          done
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[] | "\(.name) \(.size)"'
