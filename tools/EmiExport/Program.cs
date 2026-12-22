@@ -318,6 +318,9 @@ internal static class Program
         var anims = new List<UObject>();
         var meshes = new List<UObject>();
         var skeletons = new List<UObject>();
+        var statics = new List<UObject>();
+        var sounds = new List<UObject>();
+        var morphs = new List<UObject>();
         var typeCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var loadErrs = 0;
         var done = 0;
@@ -334,6 +337,9 @@ internal static class Program
                     if (ex is UAnimationAsset) anims.Add(ex);
                     else if (ex is USkeletalMesh) meshes.Add(ex);
                     else if (ex is USkeleton) skeletons.Add(ex);
+                    else if (t == "StaticMesh") statics.Add(ex);
+                    else if (t == "SoundWave") sounds.Add(ex);
+                    else if (t == "MorphTarget") morphs.Add(ex);
                 }
             }
             catch (Exception e)
@@ -353,6 +359,17 @@ internal static class Program
 
         var wantMesh = mode is "mesh" or "all";
         var wantAnim = mode is "anim" or "all";
+        var wantStatic = mode is "static" or "staticall";
+        var wantSound = mode is "sound" or "soundall";
+        var wantMorph = mode is "morph" or "morphall";
+        Console.WriteLine($"[counts] static={statics.Count} sound={sounds.Count} morph={morphs.Count}");
+        if (wantStatic && statics.Count > 0)
+        {
+            var r3 = Extra.ExportMeshes(statics, Path.Combine(outDir, "static"), "static", limit, 4);
+            DumpResults(r3, "static");
+        }
+        if (wantSound) Extra.ExportSounds(sounds, outDir);
+        if (wantMorph) Extra.ExportMorphs(meshes, morphs, outDir);
 
         if (wantMesh && meshes.Count + skeletons.Count > 0)
         {
