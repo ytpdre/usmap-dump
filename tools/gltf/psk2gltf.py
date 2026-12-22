@@ -91,8 +91,8 @@ class Buf:
 CT = {5120: ('b', 1), 5121: ('B', 1), 5122: ('h', 2), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
 
 
-def build_glb(psk, tex_map=None, tex_dir=None, name='mesh', max_infl=4):
-    """返回 GLB 字节。tex_map: {材质名: png 路径}"""
+def build_glb(psk, resolver=None, name='mesh', max_infl=4):
+    """返回 GLB 字节。resolver(材质名) -> {'tex': (bytes,mime)|None, 'color': [r,g,b], 'alpha': str}"""
     pts = psk['points']
     wedges = psk['wedges']
     faces = psk['faces']
@@ -168,12 +168,11 @@ def build_glb(psk, tex_map=None, tex_dir=None, name='mesh', max_infl=4):
     uv_acc = buf.acc(tv, 5126, len(uvs), 'VEC2')
 
     # JOINTS_0 / WEIGHTS_0
-    jv = buf.add(struct.pack('<%dH' % (len(joints)*4), *[c for j in joints for c in j]), target=34962)
     if nb <= 256:
-        # 用 u8 更省
         jv = buf.add(struct.pack('<%dB' % (len(joints)*4), *[c for j in joints for c in j]), target=34962)
         j_acc = buf.acc(jv, 5121, len(joints), 'VEC4')
     else:
+        jv = buf.add(struct.pack('<%dH' % (len(joints)*4), *[c for j in joints for c in j]), target=34962)
         j_acc = buf.acc(jv, 5123, len(joints), 'VEC4')
     wv = buf.add(struct.pack('<%df' % (len(wts)*4), *[c for w in wts for c in w]), target=34962)
     w_acc = buf.acc(wv, 5126, len(wts), 'VEC4')
@@ -194,23 +193,36 @@ def build_glb(psk, tex_map=None, tex_dir=None, name='mesh', max_infl=4):
         prims.append((i_acc, mi, mname))
 
     # --- 材质 ---
+    # resolver(material_name) -> {'tex': (bytes, mime) 或 None, 'color': [r,g,b], 'alpha': 'OPAQUE'|'MASK'}
     gltf_mats = []
     images = []
     textures = []
+    mat_bind = []
     for i, (mname, _t) in enumerate(mats):
-        m = {'name': mname, 'pbrMetallicRoughness': {'metallicFactor': 0.0, 'roughnessFactor': 0.8,
-                                                     'baseColorFactor': [0.8, 0.8, 0.8, 1.0]}}
+        spec = {'tex': None, 'color': [0.8, 0.8, 0.8], 'alpha': 'OPAQUE'}
+        if resolver is not None and mname:
+            try:
+                spec = resolver(mname) or spec
+            except Exception:
+                spec = {'tex': None, 'color': [0.8, 0.8, 0.8], 'alpha': 'OPAQUE'}
+        col = list(spec.get('color') or [0.8, 0.8, 0.8])
+        m = {'name': mname, 'pbrMetallicRoughness': {'metallicFactor': 0.0, 'roughnessFactor': 0.75,
+                                                     'baseColorFactor': [col[0], col[1], col[2], 1.0]}}
         m['doubleSided'] = True
-        if tex_dir and mname:
-            fn = tex_map.get(mname) if tex_map else None
-            if fn and os.path.exists(fn):
-                raw = open(fn, 'rb').read()
-                bv = buf.add(raw)
-                images.append({'bufferView': bv, 'mimeType': 'image/png', 'name': os.path.basename(fn)})
-                textures.append({'source': len(images)-1, 'sampler': 0})
-                m['pbrMetallicRoughness']['baseColorTexture'] = {'index': len(textures)-1}
-                m['alphaMode'] = 'MASK'
+        tb = spec.get('tex')
+        bound = None
+        if tb:
+            raw, mime = tb
+            bv = buf.add(raw)
+            images.append({'bufferView': bv, 'mimeType': mime, 'name': mname})
+            textures.append({'source': len(images) - 1, 'sampler': 0})
+            m['pbrMetallicRoughness']['baseColorTexture'] = {'index': len(textures) - 1}
+            m['pbrMetallicRoughness']['baseColorFactor'] = [1.0, 1.0, 1.0, 1.0]
+            m['alphaMode'] = spec.get('alpha') or 'OPAQUE'
+            if m['alphaMode'] == 'MASK':
                 m['alphaCutoff'] = 0.5
+            bound = 'tex'
+        mat_bind.append({'name': mname, 'bind': bound or 'color'})
         gltf_mats.append(m)
 
     # --- 骨骼节点 ---
@@ -303,14 +315,35 @@ def build_glb(psk, tex_map=None, tex_dir=None, name='mesh', max_infl=4):
     out += struct.pack('<II', len(js), 0x4E4F534A) + js
     out += struct.pack('<II', len(bin_chunk), 0x004E4942) + bin_chunk
     return bytes(out), dict(verts=len(positions), tris=sum(len(t) for t in by_mat.values()),
-                            bones=nb, mats=len(gltf_mats), imgs=len(images))
+                            bones=nb, mats=len(gltf_mats), imgs=len(images),
+                            tex_mats=sum(1 for b in mat_bind if b['bind'] == 'tex'),
+                            mat_bind=mat_bind)
 
 
 if __name__ == '__main__':
     import sys
     src = sys.argv[1]
     dst = sys.argv[2]
+    tex_root = sys.argv[3] if len(sys.argv) > 3 else None
     psk = psklib.parse_psk(src)
-    glb, st = build_glb(psk, name=os.path.splitext(os.path.basename(src))[0])
+    res = None
+    if tex_root:
+        import matmap
+        idx = {}
+        for root, _d, files in os.walk(tex_root):
+            for f in files:
+                idx.setdefault(os.path.splitext(f)[0].lower(), os.path.join(root, f))
+
+        def res(mname, _idx=idx):
+            spec = matmap.resolve(mname)
+            p = _idx.get((spec['tex'] or '').lower())
+            if p:
+                mime = 'image/webp' if p.lower().endswith('.webp') else 'image/png'
+                spec['tex'] = (open(p, 'rb').read(), mime)
+            else:
+                spec['tex'] = None
+            return spec
+    glb, st = build_glb(psk, resolver=res, name=os.path.splitext(os.path.basename(src))[0])
     open(dst, 'wb').write(glb)
-    print(dst, len(glb), st)
+    print(dst, len(glb), {k: v for k, v in st.items() if k != 'mat_bind'})
+    print('bind', [(b['name'], b['bind']) for b in st['mat_bind']])
