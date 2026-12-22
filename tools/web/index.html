@@ -14,7 +14,21 @@
     font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans CJK SC",sans-serif}
   #app{display:flex;height:100%;overflow:hidden}
   #side{width:340px;min-width:300px;background:var(--panel);border-right:1px solid var(--line);
-    display:flex;flex-direction:column}
+    display:flex;flex-direction:column;overflow:hidden;
+    transition:width .18s ease,min-width .18s ease,border-right-color .18s ease}
+  .shead{display:flex;align-items:flex-start;gap:6px}
+  .shead h1{flex:1;min-width:0}
+  #btnFold{flex:0 0 auto;margin:12px 8px 0 0;width:26px;height:26px;padding:0;cursor:pointer;
+    background:var(--panel2);color:var(--dim);border:1px solid var(--line);border-radius:6px;
+    font-size:12px;line-height:1}
+  #btnFold:hover{color:var(--fg);border-color:var(--acc)}
+  body.side-folded #side{width:0;min-width:0;border-right-color:transparent}
+  #btnUnfold{position:absolute;left:12px;top:12px;z-index:20;display:none;cursor:pointer;
+    background:rgba(21,23,27,.9);color:var(--fg);border:1px solid var(--line);border-radius:6px;
+    padding:6px 9px;font-size:12px;line-height:1;backdrop-filter:blur(6px)}
+  #btnUnfold:hover{border-color:var(--acc)}
+  body.side-folded #btnUnfold{display:block}
+  body.side-folded #hud{left:60px}
   #side h1{margin:0;padding:12px 14px 8px;font-size:14px;font-weight:600;letter-spacing:.02em}
   #side h1 small{display:block;font-weight:400;color:var(--dim);font-size:11px;margin-top:2px}
   .tabs{display:flex;border-bottom:1px solid var(--line)}
@@ -63,9 +77,12 @@
 <body>
 <div id="app">
   <aside id="side">
-    <h1>Emilia's PLAYROOM
-      <small id="stat">加载索引中…</small>
-    </h1>
+    <div class="shead">
+      <h1>Emilia's PLAYROOM
+        <small id="stat">加载索引中…</small>
+      </h1>
+      <button id="btnFold" type="button" title="收起侧栏" aria-label="收起侧栏">«</button>
+    </div>
     <div class="tabs">
       <button data-tab="mesh" class="on">模型 <span id="cMesh"></span></button>
       <button data-tab="tex">材质 <span id="cTex"></span></button>
@@ -88,6 +105,7 @@
     </div>
   </aside>
   <main id="view">
+    <button id="btnUnfold" type="button" title="展开侧栏" aria-label="展开侧栏">»</button>
     <div id="hud">
       <div class="ttl" id="hTitle">—</div>
       <div class="meta" id="hMeta"></div>
@@ -477,6 +495,19 @@ function disposeTree(o){
     mats.forEach(mm => { if(mm){ if(mm.map) mm.map.dispose(); mm.dispose(); } });
   });
 }
+
+// 侧栏收起 / 展开（状态记忆，快捷键 \ 或 b）
+function setFold(v){
+  document.body.classList.toggle('side-folded', v);
+  try{ localStorage.setItem('sideFold', v ? '1' : '0'); }catch(e){}
+}
+$('#btnFold').onclick = () => setFold(true);
+$('#btnUnfold').onclick = () => setFold(false);
+addEventListener('keydown', e => {
+  if(e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if(e.key === 'b' || e.key === 'B' || e.key === '\\'){ setFold(!document.body.classList.contains('side-folded')); }
+});
+try{ if(localStorage.getItem('sideFold') === '1') setFold(true); }catch(e){}
 
 resize();
 boot().catch(e => { setLoad('索引加载失败: ' + e.message); });
