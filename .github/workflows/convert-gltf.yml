@@ -1,0 +1,106 @@
+name: convert-gltf
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: '每类样本数（0 表示全量）'
+        required: false
+        default: '0'
+      tag:
+        description: '目标 release tag'
+        required: false
+        default: 'emilia-gltf-20261222'
+      src_tag:
+        description: '原始资产所在 release tag'
+        required: false
+        default: 'emilia-playroom-b12645272-20261222'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: convert-gltf
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境准备
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full
+          python3 -V
+          nproc
+          free -g
+          df -h /
+
+      - name: 下载原始资产
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dl ext outgltf
+          gh release download "${{ inputs.src_tag }}" -R "$GITHUB_REPOSITORY" \
+            -p 'Emilia_PLAYROOM_skm_psk.7z' -p 'Emilia_PLAYROOM_anim_psa.7z' -D dl
+          ls -l dl
+          df -h /
+
+      - name: 解包
+        run: |
+          7z x dl/Emilia_PLAYROOM_skm_psk.7z -oext -y > /dev/null
+          7z x dl/Emilia_PLAYROOM_anim_psa.7z -oext -y > /dev/null
+          find ext -maxdepth 3 -type d | head -20
+          du -sh ext
+          df -h /
+
+      - name: 转换 GLB 与动画
+        run: |
+          python3 tools/gltf/convert.py \
+            --psk-dir ext/out/sk_psk3 \
+            --psa-dir ext/out/anim_psa \
+            --out outgltf \
+            --limit "${{ inputs.limit }}" \
+            --workers 4
+          ls -l outgltf | head
+          python3 - <<'PY'
+          import json
+          m = json.load(open('outgltf/manifest.json'))
+          print('counts', m['counts'], 'bytes', m['total_bytes'])
+          print('paired meshes', sum(1 for x in m['meshes'] if x.get('compatible_anims')))
+          print('fails', len(m['fails']))
+          for f in m['fails'][:10]:
+              print('  FAIL', f['src'], f['error'])
+          PY
+
+      - name: 清理中间文件
+        if: always()
+        run: |
+          rm -rf dl ext || true
+          df -h /
+
+      - name: 打包
+        run: |
+          cd outgltf
+          7z a -t7z -mx=5 -v1500m -ms=off ../Emilia_PLAYROOM_gltf.7z . > /dev/null
+          cd ..
+          ls -l Emilia_PLAYROOM_gltf.7z* || ls -l gltf*.7z*
+          df -h /
+
+      - name: 上传到 releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag }}"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+              -t "Emilia's PLAYROOM glTF/GLB $TAG" \
+              -n "PSK/PSKX -> GLB (skinned) + PSA -> glTF animation + manifest.json（含骨骼配对索引）"
+          for f in Emilia_PLAYROOM_gltf.7z* gltf*.7z*; do
+            [ -f "$f" ] || continue
+            echo "upload $f"
+            gh release upload "$TAG" "$f" -R "$GITHUB_REPOSITORY" --clobber
+          done
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[] | "\(.name) \(.size)"'
