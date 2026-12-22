@@ -107,7 +107,9 @@ jobs:
         if: always()
         run: |
           echo "=== probe grep ==="
-          grep -a "probe\|=" out/run.log | head -200 || true
+          cat out/probe.txt 2>/dev/null | head -300 || true
+          echo "=== run.log probe section ==="
+          grep -a -A45 "=== probe" out/run.log | head -400 || true
 
       - name: Package
         if: always()
