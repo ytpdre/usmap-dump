@@ -65,14 +65,25 @@ internal static class Program
         }
     }
 
+    private static object GetMember(object o, string name)
+    {
+        if (o == null) return null;
+        var t = o.GetType();
+        var pi = t.GetProperty(name);
+        if (pi != null) { try { return pi.GetValue(o); } catch { return null; } }
+        var fi = t.GetField(name);
+        if (fi != null) { try { return fi.GetValue(o); } catch { return null; } }
+        return null;
+    }
+
     private static string PropBrief(object o, string name)
     {
         if (o == null) return "<obj-null>";
-        var pi = o.GetType().GetProperty(name);
-        if (pi == null) return "<no-prop>";
+        var t = o.GetType();
+        if (t.GetProperty(name) == null && t.GetField(name) == null) return "<no-member>";
         try
         {
-            var v = pi.GetValue(o);
+            var v = GetMember(o, name);
             if (v == null) return "null";
             if (v is System.Array arr) return v.GetType().Name + "[" + arr.Length + "]";
             return v.GetType().Name + "=" + v;
@@ -80,10 +91,52 @@ internal static class Program
         catch (Exception e) { return "throw " + e.GetType().Name + ":" + e.Message; }
     }
 
+    private static void DumpTags(object obj, string label)
+    {
+        var tags = GetMember(obj, "Properties") as System.Collections.IEnumerable;
+        if (tags == null) { Console.WriteLine($"[tags] {label}=null"); return; }
+        var n = 0;
+        foreach (var t in tags)
+        {
+            n++;
+            if (n > 60) break;
+            Console.WriteLine($"[tags] {label}#{n} name={PropBrief(t, "Name")} type={PropBrief(t, "Type")} size={PropBrief(t, "Size")}");
+        }
+        Console.WriteLine($"[tags] {label} shown={n}");
+    }
+
+    private static void DumpUsmap(DefaultFileProvider dp)
+    {
+        var mc = GetMember(dp, "MappingsContainer");
+        if (mc == null) { Console.WriteLine("[usmap] container=null"); return; }
+        Console.WriteLine("[usmap] container=" + mc.GetType().FullName);
+        var types = GetMember(mc, "Types");
+        if (types is not System.Collections.IDictionary dict)
+        {
+            Console.WriteLine("[usmap] Types not dictionary: " + (types == null ? "null" : types.GetType().Name));
+            return;
+        }
+        Console.WriteLine("[usmap] types=" + dict.Count);
+        foreach (var key in new[] { "SkeletalMesh", "Skeleton", "StaticMesh" })
+        {
+            if (!dict.Contains(key)) { Console.WriteLine($"[usmap] type {key} missing"); continue; }
+            var st = dict[key];
+            var ps = GetMember(st, "Properties");
+            if (ps is System.Collections.IEnumerable pe)
+            {
+                var names = new List<string>();
+                foreach (var p in pe) names.Add(Convert.ToString(GetMember(p, "Name")));
+                Console.WriteLine($"[usmap] {key} props({names.Count})={string.Join(",", names)}");
+            }
+            else Console.WriteLine($"[usmap] {key} props=<none> struct={st?.GetType().Name}");
+        }
+    }
+
     private static void DiagMesh(USkeletalMesh m, string outRoot)
     {
         Console.WriteLine($"[diag] ==== mesh={m.Name} cls={m.GetType().FullName}");
         DumpProps(m, "mesh", "LODModels");
+        DumpTags(m, "mesh");
         var lodsProp = m.GetType().GetProperty("LODModels");
         object lodsObj = null;
         try { lodsObj = lodsProp?.GetValue(m); } catch (Exception e) { Console.WriteLine("[diag] LODModels throw " + e.GetType().Name); }
@@ -223,17 +276,25 @@ internal static class Program
                                                      && (string.IsNullOrEmpty(filter) || k.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0))
                                         .ToList();
                 Console.WriteLine($"[diag] game={g} candidate-uassets={cand.Count}");
+                DumpUsmap(dp);
                 var found = 0;
                 var scanned = 0;
                 foreach (var k in cand)
                 {
                     scanned++;
                     USkeletalMesh sm = null;
-                    try { sm = dp.LoadPackage(k).GetExports().OfType<USkeletalMesh>().FirstOrDefault(); }
+                    List<UObject> exps = null;
+                    try { exps = dp.LoadPackage(k).GetExports().ToList(); sm = exps.OfType<USkeletalMesh>().FirstOrDefault(); }
                     catch (Exception e) { if (loadLog++ < 3) Console.WriteLine($"[diag] load-fail {k} {e.GetType().Name}: {e.Message}"); continue; }
                     if (sm == null) continue;
                     found++;
                     Console.WriteLine($"[diag] hit {k}");
+                    foreach (var ex in exps)
+                    {
+                        if (ex == null || ex.ExportType != "Skeleton") continue;
+                        Console.WriteLine($"[diag] sibling-skeleton={ex.Name}");
+                        DumpTags(ex, "skeleton");
+                    }
                     DiagMesh(sm, outDir);
                     if (found >= 3) break;
                     if (scanned > 400) break;
