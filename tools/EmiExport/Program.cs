@@ -44,6 +44,122 @@ internal static class Program
         }
     }
 
+    // ---------- mesh diagnostics helpers (reflection only, no hard type deps) ----------
+    private static void DumpProps(object o, string label, string skipName)
+    {
+        if (o == null) { Console.WriteLine($"[d] {label}=null"); return; }
+        foreach (var p in o.GetType().GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+        {
+            if (p.GetIndexParameters().Length > 0 || p.Name == skipName) continue;
+            string val;
+            try
+            {
+                var v = p.GetValue(o);
+                if (v == null) val = "null";
+                else if (v is System.Array arr) val = v.GetType().Name + "[" + arr.Length + "]";
+                else if (v is string str) val = "\"" + str + "\"";
+                else val = v.GetType().Name + "=" + v;
+            }
+            catch (Exception e) { val = "throw " + e.GetType().Name; }
+            Console.WriteLine($"[d] {label}.{p.Name}={val}");
+        }
+    }
+
+    private static string PropBrief(object o, string name)
+    {
+        if (o == null) return "<obj-null>";
+        var pi = o.GetType().GetProperty(name);
+        if (pi == null) return "<no-prop>";
+        try
+        {
+            var v = pi.GetValue(o);
+            if (v == null) return "null";
+            if (v is System.Array arr) return v.GetType().Name + "[" + arr.Length + "]";
+            return v.GetType().Name + "=" + v;
+        }
+        catch (Exception e) { return "throw " + e.GetType().Name + ":" + e.Message; }
+    }
+
+    private static void DiagMesh(USkeletalMesh m, string outRoot)
+    {
+        Console.WriteLine($"[diag] ==== mesh={m.Name} cls={m.GetType().FullName}");
+        DumpProps(m, "mesh", "LODModels");
+        var lodsProp = m.GetType().GetProperty("LODModels");
+        object lodsObj = null;
+        try { lodsObj = lodsProp?.GetValue(m); } catch (Exception e) { Console.WriteLine("[diag] LODModels throw " + e.GetType().Name); }
+        if (lodsObj is not System.Collections.IEnumerable lods) { Console.WriteLine("[diag] LODModels=null/not-enumerable"); return; }
+
+        var i = 0;
+        foreach (var lodObj in lods)
+        {
+            if (lodObj == null) { Console.WriteLine($"[diag] lod{i}=null"); i++; continue; }
+            Console.WriteLine($"[diag] lod{i} cls={lodObj.GetType().FullName}");
+            foreach (var pn in new[] { "Indices", "VertexBufferGPUSkin", "Sections", "Chunks", "NumTexCoords", "NumVertices", "SkipLod", "RequiredBones", "ActiveBoneIndices" })
+                Console.WriteLine($"[diag]   lod{i}.{pn} -> {PropBrief(lodObj, pn)}");
+
+            var vb = (lodObj.GetType().GetProperty("VertexBufferGPUSkin"))?.GetValue(lodObj);
+            if (vb != null)
+            {
+                foreach (var qn in new[] { "bUseFullPrecisionUVs", "bUsePackedPosition", "VertsFloat", "VertsHalf" })
+                    Console.WriteLine($"[diag]     vb.{qn} -> {PropBrief(vb, qn)}");
+                var gm = vb.GetType().GetMethod("GetVertexCount", Type.EmptyTypes);
+                if (gm != null)
+                {
+                    try { Console.WriteLine($"[diag]     vb.GetVertexCount()={gm.Invoke(vb, null)}"); }
+                    catch (Exception e) { Console.WriteLine($"[diag]     vb.GetVertexCount() throw {e.GetType().Name}"); }
+                }
+            }
+
+            var secs = (lodObj.GetType().GetProperty("Sections"))?.GetValue(lodObj) as System.Array;
+            if (secs != null && secs.Length > 0)
+            {
+                var s0 = secs.GetValue(0);
+                foreach (var qn in new[] { "NumVertices", "BaseVertexIndex", "MaterialIndex", "FirstIndex", "NumTriangles", "SoftVertices", "BoneMap" })
+                    Console.WriteLine($"[diag]     sec0.{qn} -> {PropBrief(s0, qn)}");
+                var sv = (s0?.GetType().GetProperty("SoftVertices"))?.GetValue(s0) as System.Array;
+                if (sv != null && sv.Length > 0)
+                {
+                    var v0 = sv.GetValue(0);
+                    foreach (var qn in new[] { "Position", "Color" })
+                        Console.WriteLine($"[diag]       soft0.{qn} -> {PropBrief(v0, qn)}");
+                }
+            }
+            i++;
+            if (i >= 2) break;
+        }
+
+        try
+        {
+            var sess = new ExportSession { MaxDegreeOfParallelism = 1 };
+            sess.Add(m);
+            var dir = Path.Combine(outRoot, "meshdiag");
+            Directory.CreateDirectory(dir);
+            var rr = sess.RunAsync(dir, new ExportOptions(meshFormat: EMeshFormat.ActorX, exportMaterials: false)).GetAwaiter().GetResult();
+            foreach (var r in rr)
+            {
+                Console.WriteLine($"[diag-exp] ok={r.Success} files={string.Join(",", r.DiskFilePaths ?? new List<string>())}");
+                if (r.Error != null)
+                {
+                    Console.WriteLine("[diag-exp] " + r.Error.GetType().FullName + ": " + r.Error.Message);
+                    var st = r.Error.StackTrace ?? "";
+                    foreach (var line in st.Split('\n').Take(20)) Console.WriteLine("[diag-exp-stack] " + line.Trim());
+                    var inner = r.Error.InnerException;
+                    while (inner != null)
+                    {
+                        Console.WriteLine("[diag-exp-inner] " + inner.GetType().FullName + ": " + inner.Message);
+                        inner = inner.InnerException;
+                    }
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[diag-exp-ex] " + e.GetType().FullName + ": " + e.Message);
+            var st = e.StackTrace ?? "";
+            foreach (var line in st.Split('\n').Take(20)) Console.WriteLine("[diag-exp-ex-stack] " + line.Trim());
+        }
+    }
+
     private static async Task<int> Main(string[] args)
     {
         PakDir = Path.GetFullPath(args[0]);
@@ -88,6 +204,46 @@ internal static class Program
             }
             Console.WriteLine($"[winner] {game} ok={bestOk}");
             mode = "all";
+        }
+
+        if (mode == "meshdiag")
+        {
+            var tryGames = new List<EGame> { EGame.GAME_UE5_EA_Legacy, EGame.GAME_UE5_0, EGame.GAME_UE5_EA };
+            if (!string.IsNullOrEmpty(forcedGame) && Enum.TryParse<EGame>(forcedGame, true, out var fg2) && !tryGames.Contains(fg2))
+                tryGames.Insert(0, fg2);
+            foreach (var g in tryGames)
+            {
+                Console.WriteLine($"[diag] ############ game={g} ############");
+                DefaultFileProvider dp = null;
+                try { dp = Make(g, true); }
+                catch (Exception e) { Console.WriteLine($"[diag] init-fail {e.GetType().Name}: {e.Message}"); continue; }
+
+                var cand = dp.Files.Keys.Where(k => k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)
+                                                     && k.IndexOf("/Engine/", StringComparison.OrdinalIgnoreCase) < 0
+                                                     && (string.IsNullOrEmpty(filter) || k.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0))
+                                        .ToList();
+                Console.WriteLine($"[diag] game={g} candidate-uassets={cand.Count}");
+                var found = 0;
+                var scanned = 0;
+                foreach (var k in cand)
+                {
+                    scanned++;
+                    USkeletalMesh sm = null;
+                    try { sm = dp.LoadPackage(k).GetExports().OfType<USkeletalMesh>().FirstOrDefault(); }
+                    catch (Exception e) { if (loadLog++ < 3) Console.WriteLine($"[diag] load-fail {k} {e.GetType().Name}: {e.Message}"); continue; }
+                    if (sm == null) continue;
+                    found++;
+                    Console.WriteLine($"[diag] hit {k}");
+                    DiagMesh(sm, outDir);
+                    if (found >= 3) break;
+                    if (scanned > 400) break;
+                }
+                Console.WriteLine($"[diag] game={g} meshes-found={found} scanned={scanned}");
+                dp.Dispose();
+                if (found > 0) break;
+            }
+            Console.WriteLine($"[done] mode=meshdiag elapsed={sw.Elapsed.TotalMinutes:F1}min");
+            return 0;
         }
 
         if (!string.IsNullOrEmpty(forcedGame) && Enum.TryParse<EGame>(forcedGame, true, out var fg)) game = fg;
@@ -165,4 +321,6 @@ internal static class Program
         Console.WriteLine($"[done] filesize={totalBytes / 1048576}MB elapsed={sw.Elapsed.TotalMinutes:F1}min");
         return 0;
     }
+
+    private static int loadLog = 0;
 }
