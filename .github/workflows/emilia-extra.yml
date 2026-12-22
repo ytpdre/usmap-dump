@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "static | sound | morph"
+        description: "extra | static | sound | morph"
         required: true
-        default: "static"
+        default: "extra"
       limit:
         description: "max objects, 0 = unlimited"
         required: false
@@ -32,6 +32,7 @@ env:
   DOTNET_NOLOGO: "1"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   BASE_URL: https://atomgit.com/aztcd/motion/releases/download
+  UCAS_SHA: 4df75aaa5aec42bae0c4c4522106c75b91bee7a0ae35920521de35bb6eb7c0d3
 
 jobs:
   extra:
@@ -64,9 +65,6 @@ jobs:
           set -euo pipefail
           TAG="${{ inputs.tag }}"
           mkdir -p input/paks
-          for f in EmiliasPLAYROOM-Windows.utoc EmiliasPLAYROOM-Windows.pak global.ucas global.utoc; do
-            curl -fsSL --retry 3 -o "input/paks/$f" "$BASE_URL/$TAG/$f" || echo "warn: missing $f"
-          done
           OUT=input/paks/EmiliasPLAYROOM-Windows.ucas
           : > "$OUT"
           for i in $(seq -f "%03g" 0 46); do
@@ -80,6 +78,12 @@ jobs:
             rm -f /tmp/part.bin
             if [ $((10#$i % 10)) -eq 9 ]; then echo "downloaded through $i size=$(stat -c%s "$OUT")"; fi
           done
+          for f in EmiliasPLAYROOM-Windows.utoc EmiliasPLAYROOM-Windows.pak global.ucas global.utoc; do
+            curl -fsSL --retry 3 -o "input/paks/$f" "$BASE_URL/$TAG/$f"
+          done
+          SIZE=$(stat -c%s "$OUT")
+          echo "ucas size=$SIZE"
+          if [ -n "${UCAS_SHA:-}" ]; then echo "$UCAS_SHA  $OUT" | sha256sum -c -; fi
           ls -l input/paks; df -h /
 
       - name: Build exporter
