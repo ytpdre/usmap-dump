@@ -15,6 +15,10 @@ on:
         description: "substring filter on package path"
         required: false
         default: ""
+      game:
+        description: "force EGame, empty = UE5_EA_Legacy"
+        required: false
+        default: ""
       tag:
         description: "atomgit release tag holding the paks"
         required: false
@@ -89,7 +93,7 @@ jobs:
           mkdir -p out
           dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
             input/paks cue4/Mappings/MyProject-5.0.0-16433597.usmap out \
-            "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" 2>&1 | tee out/run.log | tail -120
+            "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "${{ inputs.game }}" 2>&1 | tee out/run.log | tail -120
           echo "=== out tree ==="
           find out -type f | head -50
           du -sh out
