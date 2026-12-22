@@ -65,15 +65,7 @@ jobs:
             --limit "${{ inputs.limit }}" \
             --workers 4
           ls -l outgltf | head
-          python3 - <<'PY'
-          import json
-          m = json.load(open('outgltf/manifest.json'))
-          print('counts', m['counts'], 'bytes', m['total_bytes'])
-          print('paired meshes', sum(1 for x in m['meshes'] if x.get('compatible_anims')))
-          print('fails', len(m['fails']))
-          for f in m['fails'][:10]:
-              print('  FAIL', f['src'], f['error'])
-          PY
+          python3 -c "import json;m=json.load(open('outgltf/manifest.json'));print('counts',m['counts'],'bytes',m['total_bytes']);print('paired',sum(1 for x in m['meshes'] if x.get('compatible_anims')));print('fails',len(m['fails']));[print('FAIL',f['src'],f['error']) for f in m['fails'][:10]]"
 
       - name: 清理中间文件
         if: always()
