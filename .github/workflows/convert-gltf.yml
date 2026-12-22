@@ -25,7 +25,7 @@ concurrency:
 jobs:
   convert:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
 
@@ -65,7 +65,7 @@ jobs:
             --psa-dir ext \
             --out outgltf \
             --limit "${{ inputs.limit }}" \
-            --workers 4
+            --workers 2
           ls -l outgltf | head
           python3 -c "import json;m=json.load(open('outgltf/manifest.json'));print('counts',m['counts'],'bytes',m['total_bytes']);print('paired',sum(1 for x in m['meshes'] if x.get('compatible_anims')));print('fails',len(m['fails']));[print('FAIL',f['src'],f['error']) for f in m['fails'][:10]]"
 
