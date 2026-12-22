@@ -88,9 +88,11 @@ jobs:
         run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
 
       - name: Run
+        env:
+          SKMDUMP_DIR: ${{ github.workspace }}/out/skmdump
         run: |
           set -uo pipefail
-          mkdir -p out
+          mkdir -p out out/skmdump
           {
             dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
               input/paks cue4/Mappings/MyProject-5.0.0-16433597.usmap out \
