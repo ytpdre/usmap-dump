@@ -56,24 +56,28 @@ jobs:
           set -euo pipefail
           TAG="${{ inputs.tag }}"
           mkdir -p input/paks
-          seq -f "%03g" 0 46 > parts.txt
-          cat parts.txt | xargs -P 6 -I{} sh -c 'curl -fsSL --retry 3 --retry-delay 3 -o input/paks/ucas.part{} '"$BASE_URL"'/$TAG/ucas.part{}'
+          df -h .
+          OUT=input/paks/EmiliasPLAYROOM-Windows.ucas
+          : > "$OUT"
+          for i in $(seq -f "%03g" 0 46); do
+            for attempt in 1 2 3; do
+              if curl -fsSL --max-time 600 -o /tmp/part.bin "$BASE_URL/$TAG/ucas.part$i"; then
+                cat /tmp/part.bin >> "$OUT"
+                break
+              fi
+              echo "retry $i attempt $attempt"; sleep 5
+            done
+            if [ ! -s /tmp/part.bin ]; then echo "MISSING part $i"; exit 1; fi
+            rm -f /tmp/part.bin
+            if [ $((10#$i % 10)) -eq 9 ]; then echo "downloaded through $i size=$(stat -c%s "$OUT")"; fi
+          done
           for f in EmiliasPLAYROOM-Windows.utoc EmiliasPLAYROOM-Windows.pak global.ucas global.utoc; do
             curl -fsSL --retry 3 -o "input/paks/$f" "$BASE_URL/$TAG/$f"
           done
-          ls -l input/paks | head -5
-          ls input/paks | wc -l
-
-      - name: Reassemble ucas
-        run: |
-          set -euo pipefail
-          cd input/paks
-          cat $(ls ucas.part* | sort) > EmiliasPLAYROOM-Windows.ucas
-          rm -f ucas.part*
-          SIZE=$(stat -c%s EmiliasPLAYROOM-Windows.ucas)
+          SIZE=$(stat -c%s "$OUT")
           echo "ucas size=$SIZE"
-          echo "$UCAS_SHA  EmiliasPLAYROOM-Windows.ucas" | sha256sum -c -
-          ls -l
+          echo "$UCAS_SHA  $OUT" | sha256sum -c -
+          ls -l input/paks
           df -h .
 
       - name: Build exporter
