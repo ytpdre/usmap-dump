@@ -1,0 +1,180 @@
+name: Emilia VR Export (restore VR paks + export)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "scan | mesh | anim | static"
+        required: true
+        default: "scan"
+      limit:
+        description: "max objects, 0 = unlimited"
+        required: false
+        default: "0"
+      filter:
+        description: "substring filter on package path"
+        required: false
+        default: ""
+      game:
+        description: "force EGame, empty = UE5_EA_Legacy"
+        required: false
+        default: ""
+      keep_paks:
+        description: "upload restored VR paks to a release"
+        required: false
+        default: "false"
+
+permissions:
+  contents: write
+
+env:
+  CUE4PARSE_SKIP_NATIVE: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  REPO: ytpdre/usmap-dump
+
+jobs:
+  vr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Free disk
+        run: |
+          sudo rm -rf /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          df -h /
+
+      - name: Clone CUE4Parse fork
+        run: |
+          set -euo pipefail
+          git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
+
+      - name: Download VR volumes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p vr/001 vr/002 vr/003
+          gh release download tg-archive00 -R "$REPO" -D vr/001 --clobber
+          gh release download tg-archive2 -R "$REPO" -D vr/002 --clobber
+          gh release download tg-archive1 -R "$REPO" -D vr/003 --clobber
+          ls -l vr/001 vr/002 vr/003
+          df -h /
+
+      - name: Reassemble and extract
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, os, hashlib
+          def join(parts, out):
+              parts = sorted(parts)
+              with open(out, 'wb') as w:
+                  for p in parts:
+                      with open(p, 'rb') as r:
+                          while True:
+                              b = r.read(1 << 20)
+                              if not b: break
+                              w.write(b)
+              print(out, os.path.getsize(out), hashlib.sha256(open(out,'rb').read()).hexdigest()[:16])
+              return out
+          j1 = join(glob.glob('vr/001/*part*'), 'vr/CV.001.tgz')
+          j2 = join(glob.glob('vr/002/*part*'), 'vr/CV.002.tgz')
+          c3 = sorted(glob.glob('vr/003/*'))[0]
+          total = 'vr/VR.tgz'
+          with open(total, 'wb') as w:
+              for p in [j1, j2, c3]:
+                  with open(p, 'rb') as r:
+                      while True:
+                          b = r.read(1 << 20)
+                          if not b: break
+                          w.write(b)
+          print('assembled', os.path.getsize(total))
+          PY
+          df -h /
+          mkdir -p vrx
+          tar xzf vr/VR.tgz -C vrx
+          echo "=== top level ==="
+          find vrx -maxdepth 3 -type d | head -40
+          echo "=== pak-like files ==="
+          find vrx -type f \( -name "*.ucas" -o -name "*.utoc" -o -name "*.pak" \) -printf "%s\t%p\n" | sort -rn | head -20
+          df -h /
+
+      - name: Stage paks
+        run: |
+          set -euo pipefail
+          mkdir -p input/paks
+          find vrx -type f \( -name "*.ucas" -o -name "*.utoc" -o -name "*.pak" \) -exec cp -n {} input/paks/ \; || true
+          ls -l input/paks | head -20
+          du -sh input/paks
+          if [ -z "$(ls -A input/paks)" ]; then echo "NO PAK FILES FOUND"; exit 1; fi
+
+      - name: Optionally publish paks
+        if: ${{ inputs.keep_paks == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p pakpkg
+          for f in input/paks/*; do
+            split -b 90m "$f" "pakpkg/$(basename "$f").part"
+          done
+          (cd pakpkg && sha256sum * > SHA256SUMS.txt)
+          TAG="emilia-paks-vr-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" --title "Emilia's PLAYROOM VR paks #${GITHUB_RUN_NUMBER}" --notes "restored from tg-archive00/1/2" || true
+          gh release upload "$TAG" pakpkg/* --clobber
+          echo "published $TAG"
+          rm -rf pakpkg
+
+      - name: Build exporter
+        run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
+
+      - name: Run export
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          {
+            dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+              input/paks cue4/Mappings/MyProject-5.0.0-16433597.usmap out \
+              "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "${{ inputs.game }}"
+            echo "=== out tree ==="
+            find out -type f | head -300
+            du -sh out/*
+          } 2>&1 | tee out/run.log | tail -300
+
+      - name: Package
+        if: always()
+        run: |
+          mkdir -p pkg
+          MODE="${{ inputs.mode }}"
+          tar czf - -C out . | split -b 90m - "pkg/emilia-vr-${MODE}-${GITHUB_RUN_NUMBER}.tar.gz.part"
+          (cd pkg && sha256sum * > SHA256SUMS.txt && ls -l && du -sh .)
+
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="emilia-vr-${{ inputs.mode }}-${{ github.run_number }}"
+          if [ -z "$(ls -A pkg)" ]; then echo "nothing to publish"; exit 0; fi
+          gh release create "$TAG" --title "Emilia VR export ${{ inputs.mode }} #${{ github.run_number }}" \
+            --notes "mode=${{ inputs.mode }} limit=${{ inputs.limit }} filter=${{ inputs.filter }}" || true
+          gh release upload "$TAG" pkg/* --clobber
+          echo "published $TAG"
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-vr-${{ inputs.mode }}-${{ github.run_number }}
+          path: |
+            out/run.log
+            pkg/SHA256SUMS.txt
+          retention-days: 7
