@@ -359,9 +359,10 @@ internal static class Program
 
         var wantMesh = mode is "mesh" or "all";
         var wantAnim = mode is "anim" or "all";
-        var wantStatic = mode is "static" or "staticall";
-        var wantSound = mode is "sound" or "soundall";
-        var wantMorph = mode is "morph" or "morphall";
+        var wantExtra = mode is "extra";
+        var wantStatic = mode is "static" or mode is "staticall" or wantExtra;
+        var wantSound = mode is "sound" or mode is "soundall" or wantExtra;
+        var wantMorph = mode is "morph" or mode is "morphall" or wantExtra;
         Console.WriteLine($"[counts] static={statics.Count} sound={sounds.Count} morph={morphs.Count}");
         if (wantStatic && statics.Count > 0)
         {
