@@ -104,28 +104,29 @@ jobs:
           file vr/CV.001.tgz vr/CV.002.tgz vr/VR.tgz || true
           sudo apt-get update -qq >/dev/null 2>&1 || true
           sudo apt-get install -y -qq p7zip-full zstd >/dev/null 2>&1 || true
-          mkdir -p vrx
-          ok=0
-          for mode in "tar xzf vr/VR.tgz -C vrx" "tar xf vr/VR.tgz -C vrx" "7z x -y -ovrx vr/VR.tgz" "zstd -dc vr/VR.tgz | tar xf - -C vrx"; do
-            echo "--- trying: $mode"
-            if eval "$mode" 2>&1 | tail -5; then
-              n=$(find vrx -type f | wc -l)
-              echo "files=$n"
-              if [ "$n" -gt 0 ]; then ok=1; break; fi
-            fi
+          mkdir -p ext/all
+          echo "--- combined try"
+          tar xzf vr/VR.tgz -C ext/all 2>&1 | tail -5 || true
+          echo "combined files=$(find ext/all -type f | wc -l)"
+          find ext/all -type f -printf "%s\t%p\n" 2>/dev/null | sort -rn | head -10
+          for i in 001 002; do
+            mkdir -p ext/$i
+            echo "--- CV.$i try"
+            tar xzf vr/CV.$i.tgz -C ext/$i 2>&1 | tail -5 || true
+            echo "CV.$i files=$(find ext/$i -type f | wc -l)"
+            find ext/$i -type f -printf "%s\t%p\n" 2>/dev/null | sort -rn | head -10
           done
-          echo "extract_ok=$ok"
-          echo "=== top dirs ==="
-          find vrx -maxdepth 3 -type d | head -30
-          echo "=== pak-like ==="
-          find vrx -type f \( -name "*.ucas" -o -name "*.utoc" -o -name "*.pak" \) -printf "%s\t%p\n" | sort -rn | head -20
+          echo "=== all dirs ==="
+          find ext -maxdepth 4 -type d | head -30
+          echo "=== pak-like anywhere ==="
+          find ext -type f \( -name "*.ucas" -o -name "*.utoc" -o -name "*.pak" \) -printf "%s\t%p\n" 2>/dev/null | sort -rn | head -20
           df -h /
 
       - name: Stage paks
         run: |
           set -euo pipefail
           mkdir -p input/paks
-          find vrx -type f \( -name "*.ucas" -o -name "*.utoc" -o -name "*.pak" \) -exec cp -n {} input/paks/ \; || true
+          find ext -type f \( -name "*.ucas" -o -name "*.utoc" -o -name "*.pak" \) -exec cp -n {} input/paks/ \; || true
           ls -l input/paks | head -20
           du -sh input/paks
           if [ -z "$(ls -A input/paks)" ]; then echo "NO PAK FILES FOUND"; exit 1; fi
