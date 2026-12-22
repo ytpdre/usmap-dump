@@ -36,8 +36,12 @@ internal static class Program
         Console.WriteLine($"[{label}] total={results.Count} ok={ok} fail={fail}");
         foreach (var r in results.Where(r => r.Success).Take(5))
             Console.WriteLine($"  [ok] {r.ObjectPath} -> {string.Join(",", r.DiskFilePaths ?? new List<string>())}");
-        foreach (var r in results.Where(r => !r.Success).Take(8))
+        foreach (var r in results.Where(r => !r.Success).Take(3))
+        {
             Console.WriteLine($"  [fail] {r.ObjectPath} :: {r.Error?.GetType().Name}: {r.Error?.Message}");
+            var st = r.Error?.StackTrace ?? "";
+            foreach (var line in st.Split('\n').Take(12)) Console.WriteLine("      " + line.Trim());
+        }
     }
 
     private static async Task<int> Main(string[] args)
@@ -140,7 +144,7 @@ internal static class Program
             var session = new ExportSession { MaxDegreeOfParallelism = 4 };
             foreach (var o in meshes2.Concat(skeletons)) { try { session.Add(o); } catch (Exception e) { Console.WriteLine("[queue-err] " + o.Name + " " + e.Message); } }
             Console.WriteLine($"[mesh] queued={session.TotalQueued} -> {meshOut}");
-            var r1 = await session.RunAsync(meshOut, new ExportOptions(meshFormat: EMeshFormat.Gltf2, exportMaterials: true));
+            var r1 = await session.RunAsync(meshOut, new ExportOptions(meshFormat: EMeshFormat.ActorX, exportMaterials: false));
             DumpResults(r1, "mesh");
         }
 
