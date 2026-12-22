@@ -83,9 +83,10 @@ jobs:
         run: |
           set -euo pipefail
           cd prev
-          7z a -mx5 emilia_gltf_v4_previews.7z . -bb0 > /dev/null
-          ls -l emilia_gltf_v4_previews.7z
+          zip -q -r emilia_gltf_v4_previews.zip .
+          ls -l emilia_gltf_v4_previews.zip
           TAG="${{ inputs.out_tag }}"
           if [ -z "$TAG" ]; then TAG="${{ inputs.src_tag }}"; fi
-          gh release upload "$TAG" emilia_gltf_v4_previews.7z --clobber -R "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" emilia_gltf_v4_previews.zip --clobber -R "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" *.png render_report.tsv --clobber -R "$GITHUB_REPOSITORY"
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'
