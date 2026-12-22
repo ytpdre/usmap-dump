@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Emilia's PLAYROOM — glTF 资产浏览器</title>
+<style>
+  :root{
+    --bg:#15171b; --panel:#1d2026; --panel2:#23272f; --line:#31363f;
+    --fg:#e6e9ef; --dim:#9aa3b2; --acc:#5aa9ff; --ok:#4cc38a; --warn:#e0b341;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans CJK SC",sans-serif}
+  #app{display:flex;height:100%;overflow:hidden}
+  #side{width:340px;min-width:300px;background:var(--panel);border-right:1px solid var(--line);
+    display:flex;flex-direction:column}
+  #side h1{margin:0;padding:12px 14px 8px;font-size:14px;font-weight:600;letter-spacing:.02em}
+  #side h1 small{display:block;font-weight:400;color:var(--dim);font-size:11px;margin-top:2px}
+  .tabs{display:flex;border-bottom:1px solid var(--line)}
+  .tabs button{flex:1;padding:8px 4px;background:none;border:0;color:var(--dim);cursor:pointer;
+    font-size:12px;border-bottom:2px solid transparent}
+  .tabs button.on{color:var(--acc);border-bottom-color:var(--acc)}
+  .pane{flex:1;overflow:auto;padding:8px}
+  .pane::-webkit-scrollbar{width:8px}
+  .pane::-webkit-scrollbar-thumb{background:#3a414d;border-radius:4px}
+  .row{padding:6px 8px;border-radius:6px;cursor:pointer;display:flex;gap:8px;align-items:baseline}
+  .row:hover{background:var(--panel2)}
+  .row.on{background:#2a3a52;color:#fff}
+  .row .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr}
+  .row .tag{color:var(--dim);font-size:11px;flex:0 0 auto}
+  .grp{margin:8px 0 4px;padding:4px 8px;color:var(--dim);font-size:11px;text-transform:uppercase;
+    letter-spacing:.06em;border-top:1px solid var(--line)}
+  .grp:first-child{border-top:0}
+  input[type=search]{width:100%;padding:7px 9px;background:var(--panel2);border:1px solid var(--line);
+    border-radius:6px;color:var(--fg);font-size:12px}
+  #view{flex:1;position:relative;min-width:0}
+  canvas{display:block}
+  #hud{position:absolute;left:12px;top:12px;background:rgba(21,23,27,.82);border:1px solid var(--line);
+    border-radius:8px;padding:10px 12px;max-width:min(460px,60vw);backdrop-filter:blur(6px)}
+  #hud .ttl{font-weight:600;font-size:13px;word-break:break-all}
+  #hud .meta{color:var(--dim);font-size:11px;margin-top:3px;word-break:break-all}
+  #hud .warn{color:var(--warn);font-size:11px;margin-top:4px}
+  #bar{position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:8px;flex-wrap:wrap;
+    align-items:center;background:rgba(21,23,27,.82);border:1px solid var(--line);border-radius:8px;
+    padding:8px 10px;backdrop-filter:blur(6px)}
+  #bar select,#bar button{background:var(--panel2);color:var(--fg);border:1px solid var(--line);
+    border-radius:6px;padding:6px 8px;font-size:12px;cursor:pointer}
+  #bar button:hover,#bar select:hover{border-color:var(--acc)}
+  #bar .sp{flex:1}
+  .tex{display:flex;flex-direction:column;gap:2px;padding:7px 8px;border-radius:6px;
+    border:1px solid var(--line);margin-bottom:6px;background:var(--panel2)}
+  .tex .mn{font-size:12px;font-weight:600;word-break:break-all}
+  .tex select{width:100%;background:var(--panel);color:var(--fg);border:1px solid var(--line);
+    border-radius:5px;padding:4px;font-size:11px}
+  .tex .sc{font-size:10px;color:var(--dim)}
+  #ld{position:absolute;inset:0;display:none;place-items:center;background:rgba(21,23,27,.7);
+    z-index:9;font-size:13px;color:var(--dim)}
+  #ld.on{display:grid}
+  a{color:var(--acc)}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>Emilia's PLAYROOM
+      <small id="stat">加载索引中…</small>
+    </h1>
+    <div class="tabs">
+      <button data-tab="mesh" class="on">模型 <span id="cMesh"></span></button>
+      <button data-tab="tex">材质 <span id="cTex"></span></button>
+      <button data-tab="info">说明</button>
+    </div>
+    <div class="pane" id="paneMesh">
+      <input type="search" id="qMesh" placeholder="搜索模型名 / 骨骼签名">
+      <div id="listMesh"></div>
+    </div>
+    <div class="pane" id="paneTex" hidden>
+      <input type="search" id="qTex" placeholder="过滤贴图文件名">
+      <div id="listTex"></div>
+    </div>
+    <div class="pane" id="paneInfo" hidden>
+      <p style="color:var(--dim)">资源来自 GitHub Actions 转换产物：PSK/PSKX → GLB（含骨骼蒙皮），
+      PSA → 动画 GLB，PNG → WebP。模型与动画按骨骼名集合配对，网页端在运行时把贴图挂到材质槽。</p>
+      <p style="color:var(--dim)">操作：左键旋转 / 滚轮缩放 / 右键平移。底部可切换动画与倍速。</p>
+      <p style="color:var(--dim)">贴图自动匹配为文件名启发式预选，可能不准；在“贴图”页或材质槽下拉中手动指定即可。</p>
+      <div id="failBox"></div>
+    </div>
+  </aside>
+  <main id="view">
+    <div id="hud">
+      <div class="ttl" id="hTitle">—</div>
+      <div class="meta" id="hMeta"></div>
+      <div class="warn" id="hWarn"></div>
+    </div>
+    <div id="bar">
+      <select id="selAnim"><option value="">— 无动画 —</option></select>
+      <button id="btnPlay">暂停</button>
+      <select id="selSpeed">
+        <option value="1">1.0×</option><option value="0.5">0.5×</option>
+        <option value="0.25">0.25×</option><option value="2">2.0×</option>
+      </select>
+      <span class="sp"></span>
+      <button id="btnWire">线框</button>
+      <button id="btnReset">重置视角</button>
+      <button id="btnShot">截图</button>
+    </div>
+    <div id="ld">加载模型…</div>
+  </main>
+</div>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+
+const $ = s => document.querySelector(s);
+const view = $('#view');
+const loader = new GLTFLoader();
+const texLoader = new THREE.TextureLoader();
+
+const renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+view.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x15171b);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x404860, 2.2));
+const key = new THREE.DirectionalLight(0xffffff, 2.6); key.position.set(2,4,3); scene.add(key);
+const fill = new THREE.DirectionalLight(0x9fc4ff, 1.2); fill.position.set(-3,1,-2); scene.add(fill);
+const grid = new THREE.GridHelper(8, 16, 0x39404c, 0x272b33);
+grid.position.y = -0.001; scene.add(grid);
+
+const camera = new THREE.PerspectiveCamera(38, 1, 0.01, 2000);
+camera.position.set(0, 1.4, 3.4);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = .08;
+controls.target.set(0, .9, 0);
+
+function resize(){
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h, false);
+  renderer.domElement.style.width = w+'px';
+  renderer.domElement.style.height = h+'px';
+  camera.aspect = w/Math.max(h,1); camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+let model = null, mixer = null, clipCache = new Map(), currentClip = null, playing = true;
+let matSlots = [], texIndex = [], texMap = {}, baseUrl = '.';
+
+const ld = $('#ld');
+const setLoad = t => { ld.textContent = t; ld.classList.toggle('on', !!t); };
+
+// ---------- manifest ----------
+let MF = null;
+let curMesh = null;
+
+async function boot(){
+  const r = await fetch('manifest.json', {cache:'no-store'});
+  MF = await r.json();
+  baseUrl = '.';
+  $('#stat').textContent =
+    `${MF.counts.meshes} 模型 · ${MF.counts.anims} 动画 · ${MF.counts.groups} 骨骼组`
+    + (MF.counts.fails ? ` · ${MF.counts.fails} 失败` : '');
+  $('#cMesh').textContent = MATCH_SIZE(MF.meshes.length);
+  try{
+    const t = await (await fetch('texmap.json', {cache:'no-store'})).json();
+    texIndex = t.textures || []; texMap = t.map || {};
+    $('#cTex').textContent = MATCH_SIZE(texIndex.length);
+  }catch(e){ $('#cTex').textContent = '0'; }
+  buildMeshList(); buildTexPane(); buildFails();
+  const q = new URLSearchParams(location.search);
+  const want = q.get('m');
+  const first = (want && MF.meshes.find(m => m.out === want)) || MF.meshes[0];
+  if(first) selectMesh(first);
+  animate();
+}
+function MATCH_SIZE(n){ return n ? `(${n})` : ''; }
+
+// ---------- mesh list ----------
+let filterMesh = '';
+function buildMeshList(){
+  const box = $('#listMesh'); box.innerHTML = '';
+  const q = filterMesh.toLowerCase();
+  for(const g of MF.groups){
+    const ms = g.meshes.filter(p => !q || p.toLowerCase().includes(q) || g.sig.includes(q));
+    if(!ms.length) continue;
+    const gh = document.createElement('div');
+    gh.className = 'grp';
+    gh.textContent = `骨骼组 ${g.sig} · ${g.bones} 骨 · ${ms.length} 模型 / ${g.anims.length} 动画`;
+    box.appendChild(gh);
+    for(const p of ms){
+      const m = MF.meshes.find(x => x.out === p);
+      const d = document.createElement('div');
+      d.className = 'row' + (curMesh && curMesh.out === p ? ' on' : '');
+      d.dataset.out = p;
+      d.innerHTML = `<span class="nm">${esc(m.title)}</span>`
+        + `<span class="tag">${m.anims.length ? m.anims.length + ' 动画' : '—'}</span>`;
+      d.onclick = () => selectMesh(m);
+      box.appendChild(d);
+    }
+  }
+  if(!box.children.length) box.innerHTML = '<div class="grp">无匹配</div>';
+}
+
+// ---------- mesh load ----------
+async function selectMesh(m){
+  curMesh = m;
+  document.querySelectorAll('#listMesh .row').forEach(e =>
+    e.classList.toggle('on', e.dataset.out === m.out));
+  history.replaceState(null,'','?m=' + encodeURIComponent(m.out));
+  setLoad('加载 ' + m.title + ' …');
+  if(mixer){ mixer.stopAllAction(); mixer = null; }
+  if(model){ scene.remove(model); disposeTree(model); model = null; }
+
+  try{
+    const gltf = await loadGLB(m.out);
+    model = gltf.scene;
+    model.traverse(o => { if(o.isMesh){ o.frustumCulled = false; o.castShadow = false; } });
+    scene.add(model);
+    frame(model);
+
+    // 材质槽
+    matSlots = [];
+    const seen = new Set();
+    model.traverse(o => {
+      if(!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for(const mm of mats){
+        if(!mm || seen.has(mm.uuid)) continue;
+        seen.add(mm.uuid);
+        matSlots.push(mm);
+      }
+    });
+    applyAutoTextures();
+
+    // 动画列表（按骨骼配对）
+    const sel = $('#selAnim'); sel.innerHTML = '<option value="">— 无动画 —</option>';
+    for(const ce of (m.anims || [])){
+      const an = MF.anims.find(x => x.title === ce) || {};
+      const o = document.createElement('option');
+      o.value = an.out || (ce + '.glb');
+      o.textContent = `${ce}${an.frames ? ' · ' + an.frames + 'f' : ''}`;
+      sel.appendChild(o);
+    }
+    $('#hTitle').textContent = m.title;
+    $('#hMeta').textContent =
+      `${(m.bytes/1048576).toFixed(2)} MB · ${fmt(m.verts)} 顶点 · ${fmt(m.tris)} 三角 · `
+      + `${m.bones} 骨 · ${m.materials.length} 材质 · 组 ${m.bone_sig}`;
+    $('#hWarn').textContent = (m.anims && m.anims.length) ? ''
+      : '该模型骨骼集合无匹配动画，只能静态查看';
+
+    if(m.anims && m.anims.length){ sel.value = sel.options[1].value; await applyAnim(sel.value); }
+    setLoad('');
+  }catch(e){
+    setLoad('加载失败: ' + e.message);
+  }
+}
+
+function loadGLB(rel){
+  return new Promise((res, rej) => loader.load(rel, res, undefined, rej));
+}
+
+let sweep = 0;
+function applyAutoTextures(){
+  for(const mm of matSlots){
+    if(mm.map) continue;
+    const list = texMap[mm.name] || [];
+    if(!list.length) continue;
+    const hit = list[0];
+    texLoader.load(hit.tex, tx => {
+      tx.colorSpace = THREE.SRGBColorSpace;
+      tx.flipY = false;
+      mm.map = tx; mm.needsUpdate = true;
+      sweep++;
+    }, undefined, () => {});
+  }
+}
+
+// ---------- animation ----------
+async function applyAnim(rel){
+  if(!rel || !model) return;
+  const m = curMesh;
+  setLoad('加载动画…');
+  try{
+    let gltf = clipCache.get(rel);
+    if(!gltf){ gltf = await loadGLB(rel); clipCache.set(rel, gltf); }
+    const clip = (gltf.animations || [])[0];
+    if(!clip) throw new Error('该 GLB 无 animation');
+    // 轨道名与模型节点名匹配率
+    const names = new Set();
+    model.traverse(o => names.add(o.name));
+    let hit = 0;
+    for(const t of clip.tracks){
+      const n = t.name.split('.')[0];
+      if(names.has(n)) hit++;
+    }
+    const ratio = clip.tracks.length ? hit / clip.tracks.length : 0;
+    if(ratio < 0.5){
+      $('#hWarn').textContent = `动画轨道与模型骨骼匹配率仅 ${(ratio*100).toFixed(0)}%，可能不驱动`;
+    }else{
+      $('#hWarn').textContent = '';
+    }
+    if(mixer) mixer.stopAllAction();
+    mixer = new THREE.AnimationMixer(model);
+    currentClip = mixer.clipAction(clip);
+    currentClip.play();
+    playing = true; $('#btnPlay').textContent = '暂停';
+    setLoad('');
+  }catch(e){ setLoad('动画失败: ' + e.message); }
+}
+
+// ---------- framing ----------
+function frame(obj){
+  const box = new THREE.Box3().setFromObject(obj);
+  if(box.isEmpty()) return;
+  const size = box.getSize(new THREE.Vector3());
+  const c = box.getCenter(new THREE.Vector3());
+  const h = Math.max(size.y, .5);
+  const d = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) * 1.5;
+  camera.position.set(c.x, c.y + h*0.06, c.z + d);
+  camera.near = Math.max(d/2000, 0.005); camera.far = d*40; camera.updateProjectionMatrix();
+  controls.target.copy(c);
+  controls.update();
+  const s = Math.max(size.x, size.z) * 2.2;
+  grid.scale.setScalar(Math.max(s/8, .2));
+}
+function resetView(){ if(model) frame(model); }
+
+// ---------- textures pane ----------
+function buildTexPane(){
+  const box = $('#listTex'); box.innerHTML = '';
+  if(!matSlots.length){
+    box.innerHTML = '<div class="grp">请先选择一个模型</div>';
+    return;
+  }
+  const info = document.createElement('div');
+  info.style.cssText = 'color:var(--dim);font-size:11px;margin-bottom:8px';
+  const bound = matSlots.filter(m => m.map).length;
+  info.textContent = `GLB 自包含贴图：${bound}/${matSlots.length} 个材质已带 baseColor 贴图`
+    + (texIndex.length ? '；可用下方下拉手动替换。' : '。');
+  box.appendChild(info);
+
+  for(const mm of matSlots){
+    const cands = texMap[mm.name] || [];
+    const d = document.createElement('div');
+    d.className = 'tex';
+    const head = document.createElement('div');
+    head.className = 'mn';
+    head.textContent = mm.name || '(无名材质)';
+    const sc = document.createElement('div');
+    sc.className = 'sc';
+    sc.textContent = mm.map
+      ? `内嵌贴图 ${mm.map.image ? (mm.map.image.width + '×' + mm.map.image.height) : ''}`
+      : '纯色 PBR（无贴图）';
+    d.appendChild(head); d.appendChild(sc);
+    if(texIndex.length){
+      const sel = document.createElement('select');
+      sel.innerHTML = '<option value="">— 保持当前 —</option>';
+      for(const c of cands){
+        const o = document.createElement('option');
+        o.value = c.tex; o.textContent = c.tex.split('/').pop() + ` (${c.score})`;
+        sel.appendChild(o);
+      }
+      if(cands.length) sel.value = cands[0].tex;
+      sel.onchange = () => setTex(mm, sel.value);
+      d.appendChild(sel);
+    }
+    box.appendChild(d);
+  }
+
+  if(texIndex.length){
+    const all = document.createElement('div');
+    all.className = 'tex';
+    all.innerHTML = `<div class="mn">全量贴图检索（${texIndex.length}）</div>`;
+    const s = document.createElement('select');
+    s.innerHTML = '<option value="">— 选择贴图 —</option>'
+      + texIndex.map(t => `<option value="${t}">${t}</option>`).join('');
+    const b = document.createElement('button');
+    b.textContent = '应用到当前模型的全部材质';
+    b.style.cssText = 'margin-top:4px;padding:5px;background:var(--panel);color:var(--fg);'
+      + 'border:1px solid var(--line);border-radius:5px;cursor:pointer';
+    b.onclick = () => { if(s.value) for(const mm of matSlots) setTex(mm, s.value); };
+    all.appendChild(s); all.appendChild(b);
+    box.appendChild(all);
+  }
+}
+function setTex(mm, tex){
+  if(!tex){ mm.map = null; mm.needsUpdate = true; return; }
+  texLoader.load(tex, tx => {
+    tx.colorSpace = THREE.SRGBColorSpace; tx.flipY = false;
+    mm.map = tx; mm.needsUpdate = true;
+  });
+}
+
+function buildFails(){
+  const f = MF.fails || [];
+  if(!f.length) return;
+  $('#failBox').innerHTML = '<div class="grp">转换失败 ' + f.length + '</div>'
+    + f.map(x => `<div style="color:var(--dim);font-size:11px;word-break:break-all">`
+        + `${esc(x.src)} — ${esc(x.error)}</div>`).join('');
+}
+
+// ---------- UI events ----------
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  $('#paneMesh').hidden = b.dataset.tab !== 'mesh';
+  $('#paneTex').hidden = b.dataset.tab !== 'tex';
+  $('#paneInfo').hidden = b.dataset.tab !== 'info';
+  if(b.dataset.tab === 'tex') buildTexPane();
+});
+$('#qMesh').oninput = e => { filterMesh = e.target.value.trim(); buildMeshList(); };
+$('#qTex').oninput = e => {
+  const q = e.target.value.toLowerCase();
+  document.querySelectorAll('#listTex .tex select').forEach(s => {
+    for(const o of s.options){
+      if(!o.value) continue;
+      o.hidden = q && !o.value.toLowerCase().includes(q);
+    }
+  });
+};
+$('#selAnim').onchange = e => applyAnim(e.target.value);
+$('#btnPlay').onclick = e => {
+  if(!mixer) return;
+  playing = !playing;
+  mixer.timeScale = playing ? parseFloat($('#selSpeed').value) : 0;
+  e.target.textContent = playing ? '暂停' : '播放';
+};
+$('#selSpeed').onchange = e => { if(mixer && playing) mixer.timeScale = parseFloat(e.target.value); };
+let wire = false;
+$('#btnWire').onclick = () => {
+  wire = !wire;
+  if(!model) return;
+  model.traverse(o => {
+    if(!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    mats.forEach(mm => { if(mm) mm.wireframe = wire; });
+  });
+};
+$('#btnReset').onclick = resetView;
+$('#btnShot').onclick = () => {
+  renderer.render(scene, camera);
+  const a = document.createElement('a');
+  a.download = (curMesh ? curMesh.title : 'shot') + '.png';
+  a.href = renderer.domElement.toDataURL('image/png');
+  a.click();
+};
+addEventListener('keydown', e => {
+  if(e.key === 'r' && !e.metaKey && !e.ctrlKey) resetView();
+});
+
+// ---------- loop ----------
+let last = performance.now(), fpsT = 0, fpsN = 0;
+function animate(){
+  const t = performance.now(), dt = (t - last) / 1000; last = t;
+  if(mixer) mixer.update(dt);
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function fmt(n){ return (n == null) ? '-' : n.toLocaleString(); }
+function disposeTree(o){
+  o.traverse(c => {
+    if(c.geometry) c.geometry.dispose();
+    const mats = c.material ? (Array.isArray(c.material) ? c.material : [c.material]) : [];
+    mats.forEach(mm => { if(mm){ if(mm.map) mm.map.dispose(); mm.dispose(); } });
+  });
+}
+
+resize();
+boot().catch(e => { setLoad('索引加载失败: ' + e.message); });
+</script>
+</body>
+</html>
