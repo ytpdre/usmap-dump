@@ -1,0 +1,91 @@
+name: emilia-preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      src_tag:
+        description: '已发布的 GLB release tag'
+        required: false
+        default: 'emilia-gltf-v4-20261222'
+      out_tag:
+        description: '预览图上传 tag（默认同 src_tag）'
+        required: false
+        default: ''
+      count:
+        description: '渲染模型数量'
+        required: false
+        default: '10'
+      orders:
+        description: '选样策略: first / small'
+        required: false
+        default: 'first'
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境准备
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full
+          df -h /
+
+      - name: 下载并解包产物
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl g
+          gh release download "${{ inputs.src_tag }}" -R "$GITHUB_REPOSITORY" -p 'Emilia_PLAYROOM_gltf_v*.7z.*' -D dl
+          ls -l dl
+          7z x "$(ls dl/*.7z.001 | head -1)" -og -y -bb0 > /dev/null
+          test -f g/gltf/manifest.json && echo manifest ok
+          du -sh g; df -h /
+
+      - name: 渲染预览图
+        run: |
+          set -uo pipefail
+          mkdir -p prev
+          python3 - <<'PY'
+          import json, os, subprocess
+          man = json.load(open('g/gltf/manifest.json'))
+          meshes = [m for m in man.get('meshes', []) if m.get('ok') and m.get('out')]
+          print('mesh entries', len(meshes))
+          if "${{ inputs.orders }}" == 'small':
+              meshes = sorted(meshes, key=lambda m: m.get('tris', 0))
+          pick = meshes[:int("${{ inputs.count }}")]
+          lines = []
+          for m in pick:
+              glb = os.path.join('g/gltf', m['out'])
+              name = os.path.splitext(os.path.basename(glb))[0]
+              for tag, yaw in (('front', '20'), ('side', '95')):
+                  dst = 'prev/%s_%s.png' % (name, tag)
+                  try:
+                      subprocess.run(['python3', 'tools/gltf/render_tex.py', glb, dst, '520', '680', yaw], check=True, timeout=900)
+                      lines.append('%s\t%s\tok' % (name, tag))
+                  except Exception as e:
+                      lines.append('%s\t%s\tFAIL %s' % (name, tag, repr(e)[:100]))
+                      print('skip', name, tag, repr(e)[:100])
+          with open('prev/render_report.tsv', 'w') as f:
+              f.write('name\tview\tstatus\n' + '\n'.join(lines) + '\n')
+          print('rendered', len(os.listdir('prev')))
+          PY
+
+      - name: 上传预览图
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd prev
+          7z a -mx5 emilia_gltf_v4_previews.7z . -bb0 > /dev/null
+          ls -l emilia_gltf_v4_previews.7z
+          TAG="${{ inputs.out_tag }}"
+          if [ -z "$TAG" ]; then TAG="${{ inputs.src_tag }}"; fi
+          gh release upload "$TAG" emilia_gltf_v4_previews.7z --clobber -R "$GITHUB_REPOSITORY"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'
