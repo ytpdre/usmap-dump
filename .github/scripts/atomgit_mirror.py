@@ -80,17 +80,12 @@ def ensure_release(tag):
 
 def list_assets(tag):
     out = {}
-    page = 1
-    while True:
-        code, js = api(f"/releases/{urllib.parse.quote(tag)}/attach_files?page={page}&per_page=100", "GET")
-        items = js if isinstance(js, list) else js.get("assets", [])
-        if not items:
-            break
-        for a in items:
+    try:
+        code, js = api(f"/releases/tags/{urllib.parse.quote(tag)}", "GET")
+        for a in (js.get("assets") or []):
             out[a.get("name")] = a
-        if len(items) < 100:
-            break
-        page += 1
+    except RuntimeError as e:
+        print(f"  list_assets warn: {e}", flush=True)
     return out
 
 
