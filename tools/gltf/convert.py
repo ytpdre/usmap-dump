@@ -43,6 +43,15 @@ def build_tex_index(tex_dir):
     return idx
 
 
+def ensure_tex(tex_dir):
+    """worker 内按需构建贴图索引（兼容 spawn/fork 两种进程启动方式）。"""
+    global _TEX
+    if _TEX or not tex_dir:
+        return
+    _TEX = build_tex_index(tex_dir)
+    print('[worker %d] tex index %d' % (os.getpid(), len(_TEX)), flush=True)
+
+
 def make_resolver():
     """worker 内使用的材质解析器（依赖 fork 继承的 _TEX）。"""
     def resolver(material):
@@ -66,9 +75,10 @@ def make_resolver():
 
 
 def do_psk(args):
-    src, outdir, base = args
+    src, outdir, base, tex_dir = args
     t0 = time.time()
     try:
+        ensure_tex(tex_dir)
         d = psklib.parse_psk(src)
         name = os.path.splitext(os.path.basename(src))[0]
         resolver = make_resolver() if _TEX else None
@@ -92,7 +102,7 @@ def do_psk(args):
 
 
 def do_psa(args):
-    src, outdir, base = args
+    src, outdir, base, _tex_dir = args
     t0 = time.time()
     try:
         d = psa2gltf.parse_psa(src)
@@ -137,7 +147,7 @@ def main():
         psa_files = psa_files[:a.limit]
     print('psk=%d psa=%d workers=%d' % (len(psk_files), len(psa_files), a.workers), flush=True)
 
-    jobs = [(f, a.out, a.psk_dir) for f in psk_files] + [(f, a.out, a.psa_dir) for f in psa_files]
+    jobs = [(f, a.out, a.psk_dir, a.tex_dir) for f in psk_files] + [(f, a.out, a.psa_dir, a.tex_dir) for f in psa_files]
     fns = [do_psk] * len(psk_files) + [do_psa] * len(psa_files)
 
     results = []
