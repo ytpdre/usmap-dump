@@ -1,0 +1,183 @@
+name: emilia-gltf-v4
+
+on:
+  workflow_dispatch:
+    inputs:
+      mesh_tag:
+        description: '网格 psk 资产 release tag（tar 分卷）'
+        required: false
+        default: 'emilia-export-15'
+      anim_tag:
+        description: '动画 psa 资产 release tag（7z）'
+        required: false
+        default: 'emilia-playroom-b12645272-20261222'
+      tex_tag:
+        description: '贴图 release tag（留空=灰模）'
+        required: false
+        default: 'emilia-playroom-b12645272-20261222'
+      out_tag:
+        description: '产物 release tag'
+        required: false
+        default: 'emilia-gltf-v4-20261222'
+      quality:
+        description: 'WebP 质量'
+        required: false
+        default: '85'
+      max_size:
+        description: '贴图最长边（0=原尺寸）'
+        required: false
+        default: '2048'
+      workers:
+        description: '转换并发'
+        required: false
+        default: '4'
+      limit:
+        description: '样本数（0=全量）'
+        required: false
+        default: '0'
+      previews:
+        description: '预览图数量'
+        required: false
+        default: '8'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: emilia-gltf-v4
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境准备
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full
+          python3 -m pip install --quiet pillow numpy
+          python3 -c "import PIL; print('pillow', PIL.__version__)"
+          df -h /
+
+      - name: 清理 runner 冗余
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: 下载并解包网格与动画
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dlmesh dlanim ext
+          gh release download "${{ inputs.mesh_tag }}" -R "$GITHUB_REPOSITORY" -p 'emilia-mesh-*.tar.gz.part*' -D dlmesh
+          cat $(ls dlmesh/* | sort) > mesh.tar.gz
+          tar xzf mesh.tar.gz -C ext
+          gh release download "${{ inputs.anim_tag }}" -R "$GITHUB_REPOSITORY" -p 'Emilia_PLAYROOM_anim_psa.7z' -D dlanim
+          7z x dlanim/Emilia_PLAYROOM_anim_psa.7z -oext -y -bb0 > /dev/null
+          python3 -c "import shutil,os; shutil.rmtree('dlmesh',ignore_errors=True); shutil.rmtree('dlanim',ignore_errors=True); os.path.exists('mesh.tar.gz') and os.remove('mesh.tar.gz')"
+          echo "psk=$(find ext -name '*.psk*' | wc -l) psa=$(find ext -name '*.psa' | wc -l)"
+          du -sh ext; df -h /
+
+      - name: 下载贴图并转 WebP
+        if: ${{ inputs.tex_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dltex
+          gh release download "${{ inputs.tex_tag }}" -R "$GITHUB_REPOSITORY" -p 'Emilia_PLAYROOM_tex.7z.*' -D dltex
+          7z x dltex/Emilia_PLAYROOM_tex.7z.001 -oext_tex -y -bb0 > /dev/null
+          echo "png=$(find ext_tex -name '*.png' | wc -l)"
+          python3 tools/gltf/png2webp.py --src ext_tex --out outwebp --quality ${{ inputs.quality }} --max-size ${{ inputs.max_size }} --workers 4
+          python3 -c "import shutil; shutil.rmtree('ext_tex',ignore_errors=True); shutil.rmtree('dltex',ignore_errors=True)"
+          du -sh outwebp; df -h /
+
+      - name: 转换 GLB
+        run: |
+          set -euo pipefail
+          mkdir -p out/gltf
+          TEXARG=""
+          if [ -d outwebp ]; then TEXARG="--tex-dir outwebp"; fi
+          python3 tools/gltf/convert.py --psk-dir ext --psa-dir ext $TEXARG --out out/gltf --limit ${{ inputs.limit }} --workers ${{ inputs.workers }}
+          python3 -c "import shutil; shutil.rmtree('ext',ignore_errors=True); shutil.rmtree('outwebp',ignore_errors=True)"
+          du -sh out; df -h /
+
+      - name: 校验 GLB 几何
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, json, os, struct
+          rows = []
+          for p in sorted(glob.glob('out/gltf/**/*.glb', recursive=True)):
+              with open(p, 'rb') as f:
+                  head = f.read(12)
+                  magic, ver, total = struct.unpack('<III', head)
+                  clen, ctype = struct.unpack('<II', f.read(8))
+                  js = json.loads(f.read(clen).decode('utf-8'))
+              verts = tris = 0
+              for m in js.get('meshes', []):
+                  for pr in m.get('primitives', []):
+                      acc = js['accessors'][pr['attributes']['POSITION']]
+                      verts += acc['count']
+                      if 'indices' in pr:
+                          tris += js['accessors'][pr['indices']]['count'] // 3
+              rows.append((os.path.relpath(p, 'out/gltf'), os.path.getsize(p), verts, tris,
+                           len(js.get('materials', [])), len(js.get('images', [])),
+                           len(js.get('animations', []))))
+          rows.sort(key=lambda r: -r[2])
+          with open('out/glb_report.tsv', 'w') as f:
+              f.write('glb\tbytes\tvertices\ttriangles\tmaterials\timages\tanimations\n')
+              for r in rows:
+                  f.write('\t'.join(str(x) for x in r) + '\n')
+          print('glb_count', len(rows), 'zero_vert', sum(1 for r in rows if r[2] == 0))
+          for r in rows[:8]:
+              print('TOP', r)
+          print('sample_anim_glb', [(r[0], r[6]) for r in rows if r[6] > 0][:3])
+          PY
+
+      - name: 生成预览图
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p out/previews
+          python3 - <<'PY'
+          import json, os, subprocess
+          d = json.load(open('out/gltf/manifest.json'))
+          want = int("${{ inputs.previews }}" or 8)
+          meshes = [m for m in d.get('meshes', []) if m.get('glb')]
+          pick = meshes[:want]
+          for m in pick:
+              name = os.path.splitext(os.path.basename(m['glb']))[0]
+              for tag, yaw in (('front', '20'), ('side', '95')):
+                  dst = f'out/previews/{name}_{tag}.png'
+                  try:
+                      subprocess.run(['python3', 'tools/gltf/render_tex.py', m['glb'], dst, '520', '680', yaw], check=True)
+                  except Exception as e:
+                      print('preview skip', name, tag, repr(e)[:120])
+          print('previews', len(os.listdir('out/previews')))
+          PY
+
+      - name: 打包
+        run: |
+          set -euo pipefail
+          cd out
+          find . -type f | wc -l
+          du -sh .
+          7z a -mx5 -v1900m Emilia_PLAYROOM_gltf_v4.7z . -bb0 > /dev/null
+          ls -l Emilia_PLAYROOM_gltf_v4.7z* | head
+          df -h /
+
+      - name: 上传 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd out
+          TAG="${{ inputs.out_tag }}"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --notes "GLB + viewer; mesh=${{ inputs.mesh_tag }} anim=${{ inputs.anim_tag }} tex=${{ inputs.tex_tag }}"
+          gh release upload "$TAG" Emilia_PLAYROOM_gltf_v4.7z* glb_report.tsv --clobber -R "$GITHUB_REPOSITORY"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'
