@@ -1,0 +1,130 @@
+name: Emilia Extra Export (StaticMesh / Sound / Morph)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "static | sound | morph"
+        required: true
+        default: "static"
+      limit:
+        description: "max objects, 0 = unlimited"
+        required: false
+        default: "0"
+      filter:
+        description: "substring filter on package path"
+        required: false
+        default: ""
+      game:
+        description: "force EGame, empty = UE5_EA_Legacy"
+        required: false
+        default: ""
+      tag:
+        description: "atomgit release tag holding the paks"
+        required: false
+        default: "emilia-paks-20261222"
+
+permissions:
+  contents: write
+
+env:
+  CUE4PARSE_SKIP_NATIVE: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  BASE_URL: https://atomgit.com/aztcd/motion/releases/download
+
+jobs:
+  extra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet/sdk/*/Sdks/Microsoft.NET.Sdk.Android 2>/dev/null || true
+          sudo rm -rf /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          df -h /
+
+      - name: Clone CUE4Parse fork
+        run: |
+          set -euo pipefail
+          git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
+          ls cue4/CUE4Parse-Conversion | head
+
+      - name: Fetch PC paks
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          mkdir -p input/paks
+          for f in EmiliasPLAYROOM-Windows.utoc EmiliasPLAYROOM-Windows.pak global.ucas global.utoc; do
+            curl -fsSL --retry 3 -o "input/paks/$f" "$BASE_URL/$TAG/$f" || echo "warn: missing $f"
+          done
+          OUT=input/paks/EmiliasPLAYROOM-Windows.ucas
+          : > "$OUT"
+          for i in $(seq -f "%03g" 0 46); do
+            for attempt in 1 2 3; do
+              if curl -fsSL --max-time 900 -o /tmp/part.bin "$BASE_URL/$TAG/ucas.part$i"; then
+                cat /tmp/part.bin >> "$OUT"; break
+              fi
+              echo "retry $i attempt $attempt"; sleep 5
+            done
+            if [ ! -s /tmp/part.bin ]; then echo "MISSING part $i"; exit 1; fi
+            rm -f /tmp/part.bin
+            if [ $((10#$i % 10)) -eq 9 ]; then echo "downloaded through $i size=$(stat -c%s "$OUT")"; fi
+          done
+          ls -l input/paks; df -h /
+
+      - name: Build exporter
+        run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
+
+      - name: Run export
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          {
+            dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+              input/paks cue4/Mappings/MyProject-5.0.0-16433597.usmap out \
+              "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "${{ inputs.game }}"
+            echo "=== out tree ==="
+            find out -type f | head -300
+            du -sh out/*
+            df -h /
+          } 2>&1 | tee out/run.log | tail -300
+
+      - name: Package
+        if: always()
+        run: |
+          mkdir -p pkg
+          MODE="${{ inputs.mode }}"
+          tar czf - -C out . | split -b 90m - "pkg/emilia-${MODE}-${GITHUB_RUN_NUMBER}.tar.gz.part"
+          (cd pkg && sha256sum * > SHA256SUMS.txt && ls -l && du -sh .)
+
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="emilia-extra-${{ inputs.mode }}-${{ github.run_number }}"
+          if [ -z "$(ls -A pkg)" ]; then echo "nothing to publish"; exit 0; fi
+          gh release create "$TAG" --title "Emilia extra export ${{ inputs.mode }} #${{ github.run_number }}" \
+            --notes "mode=${{ inputs.mode }} limit=${{ inputs.limit }} filter=${{ inputs.filter }}" || true
+          gh release upload "$TAG" pkg/* --clobber
+          echo "published $TAG"
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-extra-${{ inputs.mode }}-${{ github.run_number }}
+          path: |
+            out/run.log
+            pkg/SHA256SUMS.txt
+          retention-days: 7
