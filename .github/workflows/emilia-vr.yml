@@ -104,22 +104,28 @@ jobs:
           file vr/CV.001.tgz vr/CV.002.tgz vr/VR.tgz || true
           sudo apt-get update -qq >/dev/null 2>&1 || true
           sudo apt-get install -y -qq p7zip-full zstd >/dev/null 2>&1 || true
-          mkdir -p ext/all
-          echo "--- combined try"
-          tar xzf vr/VR.tgz -C ext/all 2>&1 | tail -5 || true
-          echo "combined files=$(find ext/all -type f | wc -l)"
-          find ext/all -type f -printf "%s\t%p\n" 2>/dev/null | sort -rn | head -10
-          for i in 001 002; do
-            mkdir -p ext/$i
-            echo "--- CV.$i try"
-            tar xzf vr/CV.$i.tgz -C ext/$i 2>&1 | tail -5 || true
-            echo "CV.$i files=$(find ext/$i -type f | wc -l)"
-            find ext/$i -type f -printf "%s\t%p\n" 2>/dev/null | sort -rn | head -10
-          done
-          echo "=== all dirs ==="
-          find ext -maxdepth 4 -type d | head -30
+          mkdir -p ext/v
+          tar xzf vr/CV.001.tgz -C ext/v || true
+          tar xzf vr/CV.002.tgz -C ext/v || true
+          ls -l ext/v
+          f1=$(ls ext/v/* | grep -F '.001' | head -1)
+          f2=$(ls ext/v/* | grep -F '.002' | head -1)
+          mv "$f1" ext/v/pack.001
+          mv "$f2" ext/v/pack.002
+          cp vr/003/* ext/v/pack.003
+          ls -l ext/v
+          sudo apt-get update -qq >/dev/null 2>&1 || true
+          sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1 || true
+          echo "=== 7z list ==="
+          7z l ext/v/pack.001 2>&1 | tail -25 || true
+          mkdir -p ext/game
+          echo "=== 7z extract ==="
+          7z x -y -oext/game ext/v/pack.001 2>&1 | tail -15 || true
+          rm -f ext/v/pack.00*
+          echo "=== dirs ==="
+          find ext/game -maxdepth 4 -type d | head -25
           echo "=== pak-like anywhere ==="
-          find ext -type f \( -name "*.ucas" -o -name "*.utoc" -o -name "*.pak" \) -printf "%s\t%p\n" 2>/dev/null | sort -rn | head -20
+          find ext/game -type f \( -name "*.ucas" -o -name "*.utoc" -o -name "*.pak" \) -printf "%s\t%p\n" 2>/dev/null | sort -rn | head -20
           df -h /
 
       - name: Stage paks
