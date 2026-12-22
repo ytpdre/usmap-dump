@@ -1,26 +1,22 @@
 name: publish-web
 
-# 把 emilia-gltf-v4 已产出的 GLB（自包含贴图 + 动画）组装成静态站点，
-# 部署到 GitHub Pages 供网页端直接浏览；索引包同时回传 releases。
-# 全程在 runner 上执行，不占用本地内存与磁盘配额。
+# 把 convert-gltf / convert-tex 已产出的 glTF + WebP 组装成可直接浏览的站点，
+# 部署到 GitHub Pages，并把索引包回传到 releases。
+# 全程在 runner 上执行，不使用本地内存与本地磁盘配额。
 
 on:
   workflow_dispatch:
     inputs:
       asset_tag:
-        description: '存放 GLB 7z 分卷的 release tag'
-        default: 'emilia-gltf-v4-20261222'
+        description: '存放 gltf / webp 7z 分卷的 release tag'
+        default: 'emilia-gltf-20261222'
         required: true
       deploy_pages:
         description: '部署到 GitHub Pages'
         type: boolean
         default: true
-      compress:
-        description: '用 gltf-transform 做 meshopt 压缩（体积约减半，失败自动降级）'
-        type: boolean
-        default: false
       index_tag:
-        description: '索引包回传 tag（留空=asset_tag）'
+        description: '回传索引包的 release tag（留空则用 asset_tag）'
         default: ''
         required: false
 
@@ -46,93 +42,81 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 环境准备
+      - name: toolchain
         run: |
           set -e
           command -v 7z >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq p7zip-full; }
           7z | head -3
           python3 -V
-          node -v || true
           df -h /
 
-      - name: 下载 GLB 分卷
+      - name: fetch volumes
         run: |
           set -e
           mkdir -p dl
           gh release download "${{ inputs.asset_tag }}" -R "$GITHUB_REPOSITORY" -D dl \
-            -p 'Emilia_PLAYROOM_gltf_v*.7z.*'
+            -p 'Emilia_PLAYROOM_gltf.7z*' -p 'Emilia_PLAYROOM_webp.7z*'
           ls -l dl
+          du -sh dl
 
-      - name: 解包
+      - name: extract volumes
         run: |
           set -e
-          VOL=$(ls dl/*.7z.001 2>/dev/null | head -1)
-          [ -n "$VOL" ] || VOL=$(ls dl/*.7z | head -1)
-          echo "vol=$VOL"
-          7z x -y -og "$VOL" -bb0 > /dev/null
-          du -sh g
-          echo "glb=$(find g -name '*.glb' | wc -l) manifest=$(find g -name manifest.json | wc -l)"
-          find g -name manifest.json | head -3
+          GLTF_VOL=$(ls dl/Emilia_PLAYROOM_gltf.7z.001 2>/dev/null || ls dl/Emilia_PLAYROOM_gltf.7z | head -1)
+          WEBP_VOL=$(ls dl/Emilia_PLAYROOM_webp.7z.001 2>/dev/null || ls dl/Emilia_PLAYROOM_webp.7z | head -1)
+          echo "gltf=$GLTF_VOL webp=$WEBP_VOL"
+          7z x -y -oextgltf "$GLTF_VOL" > /dev/null
+          7z x -y -oextwebp "$WEBP_VOL" > /dev/null
+          du -sh extgltf extwebp
+          find extgltf -name manifest.json | head -5
 
-      - name: 定位资源根
+      - name: locate roots
         id: roots
         run: |
           set -e
-          MF=$(find g -name manifest.json | head -1)
-          [ -n "$MF" ] || { echo "::error::未找到 manifest.json"; exit 1; }
-          ROOT=$(dirname "$MF")
-          echo "root=$ROOT" >> $GITHUB_OUTPUT
-          echo "root=$ROOT"
-          du -sh "$ROOT"
+          MF=$(find extgltf -name manifest.json | head -1)
+          [ -n "$MF" ] || { echo "::error::未在 gltf 包中找到 manifest.json"; exit 1; }
+          GLBROOT=$(dirname "$MF")
+          WEBROOT=extwebp
+          [ -d extwebp/outwebp ] && WEBROOT=extwebp/outwebp
+          echo "glbroot=$GLBROOT"
+          echo "webroot=$WEBROOT"
+          echo "glbroot=$GLBROOT" >> $GITHUB_OUTPUT
+          echo "webroot=$WEBROOT" >> $GITHUB_OUTPUT
+          echo "glb=$(find "$GLBROOT" -name '*.glb' | wc -l) webp=$(find "$WEBROOT" -name '*.webp' | wc -l)"
 
-      - name: 组装站点
+      - name: build site index
         run: |
           set -e
-          ROOT="${{ steps.roots.outputs.root }}"
-          mkdir -p site/glb
-          cp -r "$ROOT"/. site/glb/
+          GLBROOT="${{ steps.roots.outputs.glbroot }}"
+          WEBROOT="${{ steps.roots.outputs.webroot }}"
+          mkdir -p site/glb site/tex
+          mkdir -p tools/web
+          cp -r "$GLBROOT"/. site/glb/
+          cp -r "$WEBROOT"/. site/tex/
+          python3 tools/web/mkmanifest.py --manifest "$GLBROOT/manifest.json" --out site/manifest.json
+          python3 tools/web/mktexmap.py --manifest "$GLBROOT/manifest.json" --tex-dir "$WEBROOT" --out site/texmap.json
           cp tools/web/index.html site/index.html
-          python3 tools/web/mkmanifest.py --manifest "$ROOT/manifest.json" --out site/manifest.json
           touch site/.nojekyll
-          du -sh site site/glb
+          du -sh site site/glb site/tex
           echo "files=$(find site -type f | wc -l)"
+          python3 tools/web/stats.py site/manifest.json site/texmap.json
 
-      - name: 可选 meshopt 压缩
-        if: inputs.compress
-        run: |
-          set -uo pipefail
-          npx --yes @gltf-transform/cli@4 --version || true
-          ok=0; bad=0
-          while IFS= read -r f; do
-            if npx --yes @gltf-transform/cli@4 optimize "$f" "$f.tmp.glb" \
-                 --compress meshopt --texture-compress webp > /dev/null 2>&1 \
-               && [ -s "$f.tmp.glb" ]; then
-              mv -f "$f.tmp.glb" "$f"; ok=$((ok+1))
-            else
-              rm -f "$f.tmp.glb"; bad=$((bad+1))
-            fi
-          done < <(find site/glb -name '*.glb')
-          echo "optimized=$ok kept_original=$bad"
-          du -sh site
-
-      - name: 统计
-        run: python3 tools/web/stats.py site/manifest.json
-
-      - name: 回传索引包
+      - name: upload index package
         run: |
           set -e
           TAG="${{ inputs.index_tag }}"
           [ -n "$TAG" ] || TAG="${{ inputs.asset_tag }}"
-          ( cd site && 7z a -mx=9 ../emilia_web_index.7z index.html manifest.json .nojekyll > /dev/null )
+          ( cd site && 7z a -mx=9 ../emilia_web_index.7z index.html manifest.json texmap.json .nojekyll > /dev/null )
           ls -l emilia_web_index.7z
           gh release upload "$TAG" emilia_web_index.7z -R "$GITHUB_REPOSITORY" --clobber
 
-      - name: 启用 Pages
+      - name: enable pages
         if: inputs.deploy_pages
         run: |
           gh api -X POST "repos/$GITHUB_REPOSITORY/pages" -f build_type=workflow 2>/dev/null \
             || gh api -X PUT "repos/$GITHUB_REPOSITORY/pages" -f build_type=workflow 2>/dev/null \
-            || echo "Pages 配置接口未成功（可能已启用或权限不足），继续尝试部署"
+            || echo "pages 配置接口未成功（可能已启用或无权限），继续尝试部署"
 
       - uses: actions/upload-pages-artifact@v3
         if: inputs.deploy_pages
@@ -145,18 +129,18 @@ jobs:
         if: inputs.deploy_pages
         continue-on-error: true
 
-      - name: 汇总
+      - name: report
         if: always()
         run: |
           {
             echo "## publish-web"
             echo ""
             echo "- 源 release：\`${{ inputs.asset_tag }}\`"
-            echo "- 资源根：\`${{ steps.roots.outputs.root }}\`"
-            echo "- 站点：$(find site -type f 2>/dev/null | wc -l) 个文件 / $(du -sh site 2>/dev/null | cut -f1)"
+            echo "- glb 根：\`${{ steps.roots.outputs.glbroot }}\` · webp 根：\`${{ steps.roots.outputs.webroot }}\`"
+            echo "- 站点文件数：$(find site -type f 2>/dev/null | wc -l) · 体积：$(du -sh site 2>/dev/null | cut -f1)"
             echo "- Pages：${{ steps.dep.outputs.page_url }}"
             echo ""
             echo '```'
           } >> $GITHUB_STEP_SUMMARY
-          python3 tools/web/stats.py site/manifest.json >> $GITHUB_STEP_SUMMARY 2>/dev/null || true
+          python3 tools/web/stats.py site/manifest.json site/texmap.json >> $GITHUB_STEP_SUMMARY 2>/dev/null || true
           echo '```' >> $GITHUB_STEP_SUMMARY
