@@ -364,6 +364,13 @@ internal static class Program
         var wantSound = wantExtra || mode == "sound" || mode == "soundall";
         var wantMorph = wantExtra || mode == "morph" || mode == "morphall";
         Console.WriteLine($"[counts] static={statics.Count} sound={sounds.Count} morph={morphs.Count}");
+        if (mode == "probe")
+        {
+            ProbeX.Dump(statics, "static", 2);
+            ProbeX.Dump(sounds, "sound", 3);
+            ProbeX.Dump(morphs, "morph", 2);
+            ProbeX.Dump(meshes, "skm", 1);
+        }
         if (wantStatic && statics.Count > 0)
         {
             var r3 = Extra.ExportMeshes(statics, Path.Combine(outDir, "static"), "static", limit, 4);
