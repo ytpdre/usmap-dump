@@ -140,3 +140,39 @@ internal static class Extra
         Console.WriteLine($"[morph] meshes={meshes.Count} withMorph={withMorph} morphTargets={totalMorph} standalone={morphObjs.Count} err={err}");
     }
 }
+
+internal static class ProbeX
+{
+    static string Desc(object v)
+    {
+        if (v == null) return "null";
+        var t = v.GetType();
+        if (v is byte[] b) return "byte[" + b.Length + "]";
+        if (v is IEnumerable e && !(v is string))
+        {
+            int n = 0; object first = null;
+            foreach (var x in e) { if (first == null) first = x; n++; if (n > 2000) break; }
+            var ft = first?.GetType().Name ?? "-";
+            return $"{t.Name}[{n}]<{ft}>";
+        }
+        if (v is string s) return "str:" + (s.Length > 40 ? s.Substring(0, 40) : s);
+        if (t.IsPrimitive || v is decimal) return t.Name + ":" + v;
+        return t.Name;
+    }
+
+    public static void Dump(IEnumerable<UObject> objs, string label, int take = 3)
+    {
+        int i = 0;
+        foreach (var o in objs)
+        {
+            if (i++ >= take) break;
+            Console.WriteLine($"=== probe {label} {o?.Name} ({o?.ExportType})");
+            foreach (var p in o.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (p.GetIndexParameters().Length > 0) continue;
+                object v; try { v = p.GetValue(o); } catch (Exception ex) { Console.WriteLine($"   {p.Name} ({p.PropertyType.Name}) THROW {ex.GetType().Name}"); continue; }
+                Console.WriteLine($"   {p.Name} ({p.PropertyType.Name}) = {Desc(v)}");
+            }
+        }
+    }
+}
