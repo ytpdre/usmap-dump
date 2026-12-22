@@ -366,10 +366,10 @@ internal static class Program
         Console.WriteLine($"[counts] static={statics.Count} sound={sounds.Count} morph={morphs.Count}");
         if (mode == "probe")
         {
-            ProbeX.Dump(statics, "static", 2);
-            ProbeX.Dump(sounds, "sound", 3);
-            ProbeX.Dump(morphs, "morph", 2);
-            ProbeX.Dump(meshes, "skm", 1);
+            ProbeX.Dump(statics, "static", 2, Path.Combine(outDir,"probe.txt"));
+            ProbeX.Dump(sounds, "sound", 3, Path.Combine(outDir,"probe.txt"));
+            ProbeX.Dump(morphs, "morph", 2, Path.Combine(outDir,"probe.txt"));
+            ProbeX.Dump(meshes, "skm", 1, Path.Combine(outDir,"probe.txt"));
         }
         if (wantStatic && statics.Count > 0)
         {
