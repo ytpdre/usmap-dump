@@ -91,12 +91,15 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p out
-          dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
-            input/paks cue4/Mappings/MyProject-5.0.0-16433597.usmap out \
-            "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "${{ inputs.game }}" 2>&1 | tee out/run.log | tail -120
-          echo "=== out tree ==="
-          find out -type f | head -50
-          du -sh out
+          {
+            dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+              input/paks cue4/Mappings/MyProject-5.0.0-16433597.usmap out \
+              "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "${{ inputs.game }}"
+            echo "=== out tree ==="
+            find out -type f | head -200
+            du -sh out
+            df -h .
+          } 2>&1 | tee out/run.log | tail -250
 
       - name: Upload artifact
         if: always()
