@@ -1,22 +1,29 @@
 name: publish-web
 
-# 把 convert-gltf / convert-tex 已产出的 glTF + WebP 组装成可直接浏览的站点，
-# 部署到 GitHub Pages，并把索引包回传到 releases。
-# 全程在 runner 上执行，不使用本地内存与本地磁盘配额。
+# 把已完成转换的 GLB（自包含贴图 + 动画）组装成静态站点，部署 GitHub Pages，
+# 索引包回传 releases。全程在 Actions runner 上执行，不占用本地内存与磁盘。
+#
+# 支持的资产形态（自动探测）：
+#   1) emilia-gltf-v4 起：Emilia_PLAYROOM_gltf_v*.7z.*（GLB 内嵌贴图，推荐）
+#   2) 早期双包：Emilia_PLAYROOM_gltf.7z* + Emilia_PLAYROOM_webp.7z*（贴图外置）
 
 on:
   workflow_dispatch:
     inputs:
       asset_tag:
-        description: '存放 gltf / webp 7z 分卷的 release tag'
-        default: 'emilia-gltf-20261222'
+        description: '存放 GLB 7z 的 release tag'
+        default: 'emilia-gltf-v4-20261222'
         required: true
       deploy_pages:
         description: '部署到 GitHub Pages'
         type: boolean
         default: true
+      compress:
+        description: '用 gltf-transform 做 meshopt/webp 压缩（体积约减半，失败自动保留原文件）'
+        type: boolean
+        default: false
       index_tag:
-        description: '回传索引包的 release tag（留空则用 asset_tag）'
+        description: '索引包回传 tag（留空=asset_tag）'
         default: ''
         required: false
 
@@ -55,59 +62,113 @@ jobs:
           set -e
           mkdir -p dl
           gh release download "${{ inputs.asset_tag }}" -R "$GITHUB_REPOSITORY" -D dl \
-            -p 'Emilia_PLAYROOM_gltf.7z*' -p 'Emilia_PLAYROOM_webp.7z*'
+            -p 'Emilia_PLAYROOM_gltf_v*.7z*' || true
+          if [ -z "$(ls dl | grep -E 'gltf_v.*7z' || true)" ]; then
+            echo "未找到 v4 单包形态，回退到 gltf + webp 双包"
+            gh release download "${{ inputs.asset_tag }}" -R "$GITHUB_REPOSITORY" -D dl \
+              -p 'Emilia_PLAYROOM_gltf.7z*'
+            gh release download "${{ inputs.asset_tag }}" -R "$GITHUB_REPOSITORY" -D dl \
+              -p 'Emilia_PLAYROOM_webp.7z*' || true
+          fi
           ls -l dl
           du -sh dl
 
       - name: extract volumes
         run: |
           set -e
-          GLTF_VOL=$(ls dl/Emilia_PLAYROOM_gltf.7z.001 2>/dev/null || ls dl/Emilia_PLAYROOM_gltf.7z | head -1)
-          WEBP_VOL=$(ls dl/Emilia_PLAYROOM_webp.7z.001 2>/dev/null || ls dl/Emilia_PLAYROOM_webp.7z | head -1)
-          echo "gltf=$GLTF_VOL webp=$WEBP_VOL"
-          7z x -y -oextgltf "$GLTF_VOL" > /dev/null
-          7z x -y -oextwebp "$WEBP_VOL" > /dev/null
-          du -sh extgltf extwebp
-          find extgltf -name manifest.json | head -5
+          GLTF_VOL=$(ls dl/Emilia_PLAYROOM_gltf*.7z.001 2>/dev/null | head -1)
+          [ -n "$GLTF_VOL" ] || GLTF_VOL=$(ls dl/Emilia_PLAYROOM_gltf*.7z 2>/dev/null | head -1)
+          [ -n "$GLTF_VOL" ] || { echo "::error::未找到 GLB 压缩包"; exit 1; }
+          echo "gltf=$GLTF_VOL"
+          7z x -y -oextgltf "$GLTF_VOL" -bb0 > /dev/null
+          WEBP_VOL=$(ls dl/Emilia_PLAYROOM_webp*.7z.001 2>/dev/null | head -1)
+          [ -n "$WEBP_VOL" ] || WEBP_VOL=$(ls dl/Emilia_PLAYROOM_webp*.7z 2>/dev/null | head -1)
+          if [ -n "$WEBP_VOL" ]; then
+            echo "webp=$WEBP_VOL"
+            7z x -y -oextwebp "$WEBP_VOL" -bb0 > /dev/null
+          fi
+          du -sh extgltf
+          echo "glb=$(find extgltf -name '*.glb' | wc -l) manifest=$(find extgltf -name manifest.json | wc -l)"
 
       - name: locate roots
         id: roots
         run: |
           set -e
           MF=$(find extgltf -name manifest.json | head -1)
-          [ -n "$MF" ] || { echo "::error::未在 gltf 包中找到 manifest.json"; exit 1; }
+          [ -n "$MF" ] || { echo "::error::未在包内找到 manifest.json"; exit 1; }
           GLBROOT=$(dirname "$MF")
-          WEBROOT=extwebp
-          [ -d extwebp/outwebp ] && WEBROOT=extwebp/outwebp
-          echo "glbroot=$GLBROOT"
-          echo "webroot=$WEBROOT"
+          WEBROOT=""
+          if [ -d extwebp ]; then
+            WEBROOT=extwebp
+            [ -d extwebp/outwebp ] && WEBROOT=extwebp/outwebp
+          fi
+          echo "glbroot=$GLBROOT webroot=${WEBROOT:-none}"
           echo "glbroot=$GLBROOT" >> $GITHUB_OUTPUT
           echo "webroot=$WEBROOT" >> $GITHUB_OUTPUT
-          echo "glb=$(find "$GLBROOT" -name '*.glb' | wc -l) webp=$(find "$WEBROOT" -name '*.webp' | wc -l)"
 
       - name: build site index
         run: |
           set -e
           GLBROOT="${{ steps.roots.outputs.glbroot }}"
           WEBROOT="${{ steps.roots.outputs.webroot }}"
-          mkdir -p site/glb site/tex
-          mkdir -p tools/web
+          mkdir -p site/glb
           cp -r "$GLBROOT"/. site/glb/
-          cp -r "$WEBROOT"/. site/tex/
-          python3 tools/web/mkmanifest.py --manifest "$GLBROOT/manifest.json" --out site/manifest.json
-          python3 tools/web/mktexmap.py --manifest "$GLBROOT/manifest.json" --tex-dir "$WEBROOT" --out site/texmap.json
+          python3 tools/web/mkmanifest.py --manifest "$GLBROOT/manifest.json" \
+            --out site/manifest.json --fsroot site/glb
+          if [ -n "$WEBROOT" ] && [ -f tools/web/mktexmap.py ]; then
+            mkdir -p site/tex
+            cp -r "$WEBROOT"/. site/tex/
+            python3 tools/web/mktexmap.py --manifest "$GLBROOT/manifest.json" \
+              --tex-dir "$WEBROOT" --out site/texmap.json
+          fi
           cp tools/web/index.html site/index.html
           touch site/.nojekyll
-          du -sh site site/glb site/tex
+          du -sh site site/glb
           echo "files=$(find site -type f | wc -l)"
-          python3 tools/web/stats.py site/manifest.json site/texmap.json
+
+      - name: optional compress
+        if: inputs.compress
+        run: |
+          set -uo pipefail
+          ok=0; bad=0
+          while IFS= read -r f; do
+            if npx --yes @gltf-transform/cli@4 optimize "$f" "$f.tmp.glb" \
+                 --compress meshopt --texture-compress webp > /dev/null 2>&1 \
+               && [ -s "$f.tmp.glb" ]; then
+              mv -f "$f.tmp.glb" "$f"; ok=$((ok+1))
+            else
+              rm -f "$f.tmp.glb"; bad=$((bad+1))
+            fi
+          done < <(find site/glb -name '*.glb')
+          echo "optimized=$ok kept_original=$bad"
+          du -sh site
+
+      - name: path self-check
+        run: |
+          python3 - <<'PY'
+          import json, os
+          d = json.load(open('site/manifest.json', encoding='utf-8'))
+          p = d.get('glb_prefix', 'glb')
+          rows = d['meshes'] + d['anims']
+          bad = [x['out'] for x in rows if not os.path.isfile(os.path.join('site', p, x['out']))]
+          print('checked=%d missing_on_disk=%d' % (len(rows), len(bad)))
+          for b in bad[:5]:
+              print('  missing', b)
+          if bad:
+              raise SystemExit('manifest 中存在无法落盘的 GLB 路径')
+          PY
+
+      - name: 统计
+        run: python3 tools/web/stats.py site/manifest.json
 
       - name: upload index package
         run: |
           set -e
           TAG="${{ inputs.index_tag }}"
           [ -n "$TAG" ] || TAG="${{ inputs.asset_tag }}"
-          ( cd site && 7z a -mx=9 ../emilia_web_index.7z index.html manifest.json texmap.json .nojekyll > /dev/null )
+          FILES="index.html manifest.json .nojekyll"
+          [ -f site/texmap.json ] && FILES="$FILES texmap.json"
+          ( cd site && 7z a -mx=9 ../emilia_web_index.7z $FILES > /dev/null )
           ls -l emilia_web_index.7z
           gh release upload "$TAG" emilia_web_index.7z -R "$GITHUB_REPOSITORY" --clobber
 
@@ -136,11 +197,11 @@ jobs:
             echo "## publish-web"
             echo ""
             echo "- 源 release：\`${{ inputs.asset_tag }}\`"
-            echo "- glb 根：\`${{ steps.roots.outputs.glbroot }}\` · webp 根：\`${{ steps.roots.outputs.webroot }}\`"
-            echo "- 站点文件数：$(find site -type f 2>/dev/null | wc -l) · 体积：$(du -sh site 2>/dev/null | cut -f1)"
+            echo "- glb 根：\`${{ steps.roots.outputs.glbroot }}\` · 贴图根：\`${{ steps.roots.outputs.webroot }}\`"
+            echo "- 站点：$(find site -type f 2>/dev/null | wc -l) 个文件 / $(du -sh site 2>/dev/null | cut -f1)"
             echo "- Pages：${{ steps.dep.outputs.page_url }}"
             echo ""
             echo '```'
           } >> $GITHUB_STEP_SUMMARY
-          python3 tools/web/stats.py site/manifest.json site/texmap.json >> $GITHUB_STEP_SUMMARY 2>/dev/null || true
+          python3 tools/web/stats.py site/manifest.json >> $GITHUB_STEP_SUMMARY 2>/dev/null || true
           echo '```' >> $GITHUB_STEP_SUMMARY
