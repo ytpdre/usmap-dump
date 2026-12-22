@@ -93,3 +93,24 @@ gh workflow run emilia-mirror.yml \
 | MorphTarget | 4663 | 未导出 |
 | SoundWave | 220 | 未导出 |
 | Texture2D | 1935 | 已转 WebP 并入 GLB |
+
+## 7. UE5 版本探测（关键）
+
+`EmiExport` 在 `forcedGame` 为空时自动探测为 `GAME_UE5_EA_Legacy`，该版本下 5969 个 uasset 全部
+`VersionException: Read size is bigger than remaining archive length`，导出计数恒为 0。
+显式指定 `game=GAME_UE5_1` 后同一份 pak 正常加载：
+`[collect] anims=136 meshes=129 skels=118 loadErrs=0`，`[counts] static=1104 sound=220 morph=4663`。
+因此所有导出作业必须显式传 `game=GAME_UE5_1`，不要依赖自动探测。
+
+## 8. VR 归档限制
+
+`tg-archive00/1/2` 的 VR 分卷拼出 `VR.tgz` 后逐卷解出三个 7z 分卷
+（`...全CV.001` 3,670,016,000 B、`.002` 3,670,016,000 B、`.003` 1,428,341,734 B），
+`7z l` 显示 `Method = LZMA2:18 BCJ 7zAES`，即整包 AES 加密，无密码无法取出 VR 的
+`.ucas/.utoc/.pak`。VR 资产需另找明文包源，不能由该归档导出。
+
+## 9. extra 模式
+
+`mode=extra` 一次完成 StaticMesh + SoundWave + MorphTarget 三类导出，
+避免重复下载 4.8GB ucas；输出 `out/static`、`out/sound`（含 `sound_index.tsv`）、
+`out/morph`（含 `morph_by_mesh.tsv`、`morph_targets.tsv`）。
