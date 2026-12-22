@@ -52,15 +52,17 @@ jobs:
         run: |
           7z x dl/Emilia_PLAYROOM_skm_psk.7z -oext -y > /dev/null
           7z x dl/Emilia_PLAYROOM_anim_psa.7z -oext -y > /dev/null
-          find ext -maxdepth 3 -type d | head -20
+          find ext -maxdepth 3 -type d | head -10
+          find ext -name "*.psk*" | wc -l
+          find ext -name "*.psa" | wc -l
           du -sh ext
           df -h /
 
       - name: 转换 GLB 与动画
         run: |
           python3 tools/gltf/convert.py \
-            --psk-dir ext/out/sk_psk3 \
-            --psa-dir ext/out/anim_psa \
+            --psk-dir ext \
+            --psa-dir ext \
             --out outgltf \
             --limit "${{ inputs.limit }}" \
             --workers 4
@@ -76,7 +78,9 @@ jobs:
       - name: 打包
         run: |
           cd outgltf
-          7z a -t7z -mx=5 -v1500m -ms=off ../Emilia_PLAYROOM_gltf.7z . > /dev/null
+          find . -type f | wc -l
+          du -sh .
+          7z a -t7z -mx=5 -v1500m -ms=off ../Emilia_PLAYROOM_gltf.7z . -bb0
           cd ..
           ls -l Emilia_PLAYROOM_gltf.7z* || ls -l gltf*.7z*
           df -h /
