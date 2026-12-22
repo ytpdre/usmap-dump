@@ -103,6 +103,12 @@ jobs:
             df -h /
           } 2>&1 | tee out/run.log | tail -300
 
+      - name: Probe dump
+        if: always()
+        run: |
+          echo "=== probe grep ==="
+          grep -a "probe\|=" out/run.log | head -200 || true
+
       - name: Package
         if: always()
         run: |
