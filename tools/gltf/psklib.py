@@ -57,25 +57,51 @@ def parse_psk(path):
     pts = list(struct.unpack_from('<%df' % (cnt*3), data, st))
     npoints = cnt
 
-    # 2) wedges (UV)
+    # 2) wedges (UV) —— 布局随导出器不同，用打分挑最自洽的一种
     hit = _chunk(data, ch, ('VTXW0000', 'VTXW3200'))
-    vtx_name = None
+    wedges = []  # (point_index, u, v)
     if hit:
         vsz, vcnt, vst = hit
-        wedges = []  # (point_index, u, v)
         if vsz == 16:
-            for i in range(vcnt):
-                o = vst + i*16
-                pidx = struct.unpack_from('<H', data, o)[0]
-                u, v = struct.unpack_from('<ff', data, o+4)
-                wedges.append((pidx, u, v))
+            # VVertex = int32 PointIndex + float U + float V + u8 Mat + u8 Res + u16 Pad
+            cands = [('<I', 0, 4), ('<H', 0, 4), ('<I', 0, 8), ('<I', 4, 8)]
+        elif vsz == 20:
+            cands = [('<I', 0, 8), ('<I', 0, 4), ('<I', 4, 8), ('<H', 0, 4)]
         else:
-            for i in range(vcnt):
-                o = vst + i*vsz
-                pidx = struct.unpack_from('<I', data, o)[0]
-                u, v = struct.unpack_from('<ff', data, o+8)
-                wedges.append((pidx, u, v))
-        vtx_name = hit and [c[0] for c in ch if c[1:3] == (vsz, vcnt)][0]
+            cands = [('<I', 0, 8), ('<H', 0, 4), ('<I', 0, 4)]
+
+        def score(fmt, po, uo, probe=4000):
+            ok = 0
+            n = min(vcnt, probe)
+            vs = []
+            for i in range(n):
+                o = vst + i * vsz
+                try:
+                    pidx = struct.unpack_from(fmt, data, o + po)[0]
+                    u, v = struct.unpack_from('<ff', data, o + uo)
+                except struct.error:
+                    break
+                if 0 <= pidx < npoints and -2.0 <= u <= 3.0 and -2.0 <= v <= 3.0:
+                    ok += 1
+                vs.append(round(v, 3))
+            ratio = ok / max(1, n)
+            variety = len(set(vs)) / max(1, len(vs))
+            return ratio + 0.3 * variety
+
+        prefer32 = npoints > 65535
+
+        def key(c):
+            is32 = 1 if struct.calcsize(c[0]) == 4 else 0
+            return ((1 if (prefer32 and is32) else 0), score(*c))
+
+        best = max(cands, key=key)
+        fmt, po, uo = best
+        for i in range(vcnt):
+            o = vst + i * vsz
+            pidx = struct.unpack_from(fmt, data, o + po)[0]
+            u, v = struct.unpack_from('<ff', data, o + uo)
+            wedges.append((pidx, u, v))
+        vtx_name = 'VTXW.%d.%d' % (po, uo)
     else:
         wedges = [(i, 0.0, 0.0) for i in range(npoints)]
 
