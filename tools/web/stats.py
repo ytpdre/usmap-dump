@@ -17,11 +17,18 @@ def main():
     print('| --- | --- | --- | --- |')
     for g in mf['groups'][:20]:
         print('| %s | %d | %d | %d |' % (g['sig'], g['bones'], len(g['meshes']), len(g['anims'])))
+    pc = mf.get('counts') or {}
+    if 'path_missing' in pc:
+        print('path check: ok=%s fixed=%s missing=%s'
+              % (pc.get('path_ok'), pc.get('path_fixed'), pc.get('path_missing')))
     if mf.get('fails'):
         print('')
-        print('失败样例：')
+        print('失败样例（共 %d）：' % len(mf['fails']))
         for f in mf['fails'][:10]:
-            print('- %s — %s' % (f.get('src'), f.get('error')))
+            if isinstance(f, dict):
+                print('- %s — %s' % (f.get('src') or f.get('file') or '?', f.get('error') or '?'))
+            else:
+                print('- %s' % f)
 
 
 if __name__ == '__main__':
