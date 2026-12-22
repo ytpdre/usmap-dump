@@ -160,19 +160,23 @@ internal static class ProbeX
         return t.Name;
     }
 
-    public static void Dump(IEnumerable<UObject> objs, string label, int take = 3)
+    public static void Dump(IEnumerable<UObject> objs, string label, int take = 3, string logPath = null)
     {
         int i = 0;
         foreach (var o in objs)
         {
             if (i++ >= take) break;
-            Console.WriteLine($"=== probe {label} {o?.Name} ({o?.ExportType})");
+            var line = new StringBuilder();
+            line.AppendLine($"=== probe {label} {o?.Name} ({o?.ExportType})");
             foreach (var p in o.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
                 if (p.GetIndexParameters().Length > 0) continue;
-                object v; try { v = p.GetValue(o); } catch (Exception ex) { Console.WriteLine($"   {p.Name} ({p.PropertyType.Name}) THROW {ex.GetType().Name}"); continue; }
-                Console.WriteLine($"   {p.Name} ({p.PropertyType.Name}) = {Desc(v)}");
+                object v; try { v = p.GetValue(o); } catch (Exception ex) { line.AppendLine($"   {p.Name} ({p.PropertyType.Name}) THROW {ex.GetType().Name}"); continue; }
+                line.AppendLine($"   {p.Name} ({p.PropertyType.Name}) = {Desc(v)}");
             }
+            var s = line.ToString();
+            Console.WriteLine(s);
+            if (logPath != null) { try { File.AppendAllText(logPath, s); } catch { } }
         }
     }
 }
