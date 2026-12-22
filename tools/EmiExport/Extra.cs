@@ -7,7 +7,7 @@ using CUE4Parse_Conversion.Options;
 
 internal static class Extra
 {
-    public static List<ExportResult> ExportMeshes(IEnumerable<UObject> objs, string outDir, string label, int limit, int parallel)
+    public static IReadOnlyList<ExportResult> ExportMeshes(IEnumerable<UObject> objs, string outDir, string label, int limit, int parallel)
     {
         Directory.CreateDirectory(outDir);
         var session = new ExportSession { MaxDegreeOfParallelism = parallel };
@@ -22,7 +22,10 @@ internal static class Extra
             }
         }
         Console.WriteLine($"[{label}] queued={queued} queueErr={qerr} -> {outDir}");
-        var opts = new ExportOptions(meshFormat: EMeshFormat.GLTF2, exportMaterials: true);
+        var fmtName = Enum.GetNames(typeof(EMeshFormat)).FirstOrDefault(n => n.IndexOf("ltf", StringComparison.OrdinalIgnoreCase) >= 0) ?? "ActorX";
+        var fmt = (EMeshFormat)Enum.Parse(typeof(EMeshFormat), fmtName);
+        Console.WriteLine($"[{label}] meshFormat={fmt} (available: {string.Join(",", Enum.GetNames(typeof(EMeshFormat)))})");
+        var opts = new ExportOptions(meshFormat: fmt, exportMaterials: true);
         try
         {
             return session.RunAsync(outDir, opts).GetAwaiter().GetResult();
