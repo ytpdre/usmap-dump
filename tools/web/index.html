@@ -172,7 +172,7 @@ function resize(){
 new ResizeObserver(resize).observe(view);
 
 let model = null, mixer = null, clipCache = new Map(), currentClip = null, playing = true;
-let matSlots = [], texIndex = [], texMap = {}, baseUrl = '.';
+let matSlots = [], texIndex = [], texMap = {}, baseUrl = '';
 
 const ld = $('#ld');
 const setLoad = t => { ld.textContent = t; ld.classList.toggle('on', !!t); };
@@ -184,7 +184,7 @@ let curMesh = null;
 async function boot(){
   const r = await fetch('manifest.json', {cache:'no-store'});
   MF = await r.json();
-  baseUrl = '.';
+  baseUrl = MF.glb_prefix ? String(MF.glb_prefix).replace(/^\/+|\/+$/g, '') + '/' : '';
   $('#stat').textContent =
     `${MF.counts.meshes} 模型 · ${MF.counts.anims} 动画 · ${MF.counts.groups} 骨骼组`
     + (MF.counts.fails ? ` · ${MF.counts.fails} 失败` : '');
@@ -283,8 +283,15 @@ async function selectMesh(m){
   }
 }
 
+function resolveUrl(rel){
+  if(!rel) return rel;
+  const r = String(rel);
+  if(/^([a-z]+:)?\/\//i.test(r) || r.charAt(0) === '/') return r;
+  return baseUrl + r.replace(/^\.\//, '');
+}
 function loadGLB(rel){
-  return new Promise((res, rej) => loader.load(rel, res, undefined, rej));
+  const url = resolveUrl(rel);
+  return new Promise((res, rej) => loader.load(url, res, undefined, rej));
 }
 
 let sweep = 0;
