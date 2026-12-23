@@ -53,8 +53,14 @@ def parse_psk(path):
     names = [c[0] for c in ch]
 
     # 1) 点
-    sz, cnt, st = _chunk(data, ch, ('PNTS0000',))
-    pts = list(struct.unpack_from('<%df' % (cnt*3), data, st))
+    hit0 = _chunk(data, ch, ('PNTS0000',))
+    if hit0 is None:
+        # 仅骨架的 pskx（如 *_Skeleton.pskx）没有顶点 chunk，返回空几何
+        cnt = 0
+        st = 0
+    else:
+        sz, cnt, st = hit0
+    pts = list(struct.unpack_from('<%df' % (cnt*3), data, st)) if cnt > 0 else []
     npoints = cnt
 
     # 2) wedges (UV) —— 布局随导出器不同，用打分挑最自洽的一种
