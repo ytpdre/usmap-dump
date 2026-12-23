@@ -381,15 +381,24 @@ internal static class Program
             {
                 try
                 {
-                    var rd = sm.RenderData;
-                    Console.WriteLine($"[sm] {sm.Name} renderData={(rd == null ? "null" : "ok")} lods={(rd?.LODs == null ? -1 : rd.LODs.Length)} nanite={(rd?.NaniteResources != null)}");
+                    var rd = Extra.Member(sm, "RenderData");
+                    var lods = Extra.Member(rd, "LODs") as Array;
+                    var nan = Extra.Member(rd, "NaniteResources");
+                    Console.WriteLine($"[sm] {sm.Name} renderData={(rd == null ? "null" : "ok")} lods={(lods == null ? -1 : lods.Length)} nanite={(nan != null)}");
                 }
                 catch (Exception ex) { Console.WriteLine($"[sm] {sm.Name} ERR {ex.GetType().Name}"); }
             }
-            foreach (var sw in sounds.Take(3))
+            foreach (var swObj in sounds.Take(3))
             {
-                try { Console.WriteLine($"[sw] {sw.Name} fmt={(sw.CompressedFormatData?.Formats == null ? "null" : sw.CompressedFormatData.Formats.Count.ToString())} raw={(sw.RawData == null ? "null" : "ok")}"); }
-                catch (Exception ex) { Console.WriteLine($"[sw] {sw.Name} ERR {ex.GetType().Name}"); }
+                try
+                {
+                    var cfd = Extra.Member(swObj, "CompressedFormatData");
+                    var fmts = Extra.Member(cfd, "Formats") as System.Collections.ICollection;
+                    var raw = Extra.Member(swObj, "RawData");
+                    var rdc = Extra.Member(swObj, "RenderData");
+                    Console.WriteLine($"[sw] {swObj.Name} fmt={(fmts == null ? "null" : fmts.Count.ToString())} raw={(raw == null ? (rdc == null ? "null" : "render") : "ok")}");
+                }
+                catch (Exception ex) { Console.WriteLine($"[sw] {swObj.Name} ERR {ex.GetType().Name}"); }
             }
         }
         if (wantStatic && statics.Count > 0)
