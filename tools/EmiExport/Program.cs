@@ -366,10 +366,31 @@ internal static class Program
         Console.WriteLine($"[counts] static={statics.Count} sound={sounds.Count} morph={morphs.Count}");
         if (mode == "probe")
         {
-            ProbeX.Dump(statics, "static", 2, Path.Combine(outDir,"probe.txt"));
-            ProbeX.Dump(sounds, "sound", 3, Path.Combine(outDir,"probe.txt"));
-            ProbeX.Dump(morphs, "morph", 2, Path.Combine(outDir,"probe.txt"));
-            ProbeX.Dump(meshes, "skm", 1, Path.Combine(outDir,"probe.txt"));
+            try
+            {
+                Console.WriteLine("[probe] branch entered statics=" + statics.Count);
+                var probeLog = Path.Combine(outDir, "probe.txt");
+                ProbeX.Dump(statics, "static", 2, probeLog);
+                ProbeX.Dump(sounds, "sound", 3, probeLog);
+                ProbeX.Dump(morphs, "morph", 2, probeLog);
+                ProbeX.Dump(meshes, "skm", 1, probeLog);
+                Console.WriteLine("[probe] done file=" + probeLog + " exists=" + File.Exists(probeLog));
+            }
+            catch (Exception ex) { Console.WriteLine("[probe-err] " + ex); }
+            foreach (var sm in statics.Take(6))
+            {
+                try
+                {
+                    var rd = sm.RenderData;
+                    Console.WriteLine($"[sm] {sm.Name} renderData={(rd == null ? "null" : "ok")} lods={(rd?.LODs == null ? -1 : rd.LODs.Length)} nanite={(rd?.NaniteResources != null)}");
+                }
+                catch (Exception ex) { Console.WriteLine($"[sm] {sm.Name} ERR {ex.GetType().Name}"); }
+            }
+            foreach (var sw in sounds.Take(3))
+            {
+                try { Console.WriteLine($"[sw] {sw.Name} fmt={(sw.CompressedFormatData?.Formats == null ? "null" : sw.CompressedFormatData.Formats.Count.ToString())} raw={(sw.RawData == null ? "null" : "ok")}"); }
+                catch (Exception ex) { Console.WriteLine($"[sw] {sw.Name} ERR {ex.GetType().Name}"); }
+            }
         }
         if (wantStatic && statics.Count > 0)
         {
