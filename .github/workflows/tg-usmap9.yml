@@ -1,0 +1,136 @@
+name: tg-usmap9
+on:
+  workflow_dispatch:
+    inputs:
+      sleep:
+        description: "dumper sleep"
+        required: false
+        default: "60"
+permissions:
+  contents: write
+
+jobs: 
+  dump:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch merge extract
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg | Select-Object -Last 1
+          python .github/scripts/merge_tg.py D:\tg D:\vol | Select-Object -Last 1
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-phttps://t.me/HYCF001" -oD:\game D:\vol\EMI.7z | Select-Object -Last 2
+          Remove-Item D:\vol\EMI.7z -Force
+          $pre = Get-ChildItem D:\game -Recurse -Filter UEPrereqSetup_x64.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($pre) { Start-Process -FilePath $pre.FullName -ArgumentList '/quiet','/norestart' -Wait -ErrorAction SilentlyContinue }
+          curl.exe -sSL -o D:\vc.exe https://aka.ms/vs/17/release/vc_redist.x64.exe
+          Start-Process -FilePath D:\vc.exe -ArgumentList '/install','/quiet','/norestart' -Wait
+      - name: Tree
+        shell: pwsh
+        run: |
+          $ship = Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          $bin = $ship.DirectoryName
+          $root = Split-Path (Split-Path (Split-Path $bin))
+          Write-Host "ROOT=$root"
+          Get-ChildItem $root -Force | Select-Object Name,Mode,Length | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          Get-ChildItem $root -Directory -Force | ForEach-Object { Write-Host "-- $($_.Name)"; Get-ChildItem $_.FullName -Force | Select-Object Name,Mode | Format-Table -AutoSize | Out-String -Width 160 | Write-Host }
+          $conf = Get-ChildItem $root -Filter '*onfl*.ini' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($conf) { Write-Host "--- $($conf.Name) ($($conf.Length))"; Get-Content $conf.FullName -TotalCount 40 | Write-Host }
+      - name: Run and dump
+        shell: pwsh
+        env:
+          DUMP_SLEEP: ${{ github.event.inputs.sleep }}
+        run: |
+          $ship = Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          $bin = $ship.DirectoryName
+          $root = Split-Path (Split-Path (Split-Path $bin))
+          $projDir = Join-Path $root 'EmiliasPLAYROOM'
+          New-Item -ItemType Directory -Force -Path $projDir | Out-Null
+          $proj = Join-Path $projDir 'EmiliasPLAYROOM.uproject'
+          '{"FileVersion":3,"EngineAssociation":"5.1","Category":"","Description":""}' | Out-File -Encoding ascii $proj
+          Write-Host "ROOT=$root"
+          Write-Host "PROJ=$proj exists=$(Test-Path $proj)"
+
+          New-Item -ItemType Directory -Force -Path D:\Dumper-7 | Out-Null
+          curl.exe -sSL -o D:\dp.dll https://github.com/Encryqed/Dumper-7/releases/download/v7.1.0/Dumper-7.dll
+          Write-Host "dll=$((Get-Item D:\dp.dll).Length)"
+          @"
+          [Settings]
+          SleepTimeout=$env:DUMP_SLEEP
+          SDKGenerationPath=D:\Dumper-7
+          LogFilePath=D:\Dumper-7\dump.log
+          ShouldAutoUnload=1
+          ExecuteSDKTestScript=0
+          "@ | Out-File -Encoding ascii D:\dpini.ini
+
+          $args = @($proj,'-unattended','-nosound','-nosplash','-nullrhi','-windowed','-ResX=640','-ResY=480','-stdout','-FullStdOutLogOutput',"-abslog=D:\u.log")
+          $o='D:\u_out.txt'; $e='D:\u_err.txt'
+          $p = Start-Process -FilePath $ship.FullName -ArgumentList $args -WorkingDirectory $bin -PassThru -NoNewWindow -RedirectStandardOutput $o -RedirectStandardError $e
+          for ($i = 0; $i -lt 15; $i++) {
+            Start-Sleep -Seconds 10
+            if ($p.HasExited) { Write-Host "[$i] EXITED hex=$('{0:X8}' -f $p.ExitCode)"; break }
+            $p.Refresh()
+            Write-Host "[$i] ws=$([int]($p.WorkingSet64/1MB))MB cpu=$([math]::Round($p.TotalProcessorTime.TotalSeconds,1))s read=$([int]($p.ReadOperationCount)) th=$($p.Threads.Count)"
+            if (Test-Path $o) { $t = Get-Content $o -Tail 1; if ($t) { Write-Host "    > $t" } }
+          }
+          Write-Host "=== stdout full ==="
+          if (Test-Path $o) { Get-Content $o | Write-Host }
+          Write-Host "=== stderr ==="
+          if (Test-Path $e) { Get-Content $e -Tail 30 | Write-Host }
+          Write-Host "=== abslog ==="
+          if (Test-Path D:\u.log) { Get-Content D:\u.log -Tail 40 | Write-Host } else { Write-Host "no u.log" }
+          if ($p.HasExited) { exit 0 }
+
+          $code = @'
+          using System; using System.Runtime.InteropServices;
+          public class Inj2 {
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(int a, bool b, int pid);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr VirtualAllocEx(IntPtr h, IntPtr addr, IntPtr size, int t, int p);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern bool WriteProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr n, out IntPtr w);
+            [DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string n);
+            [DllImport("kernel32.dll", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
+            [DllImport("kernel32.dll")] public static extern IntPtr CreateRemoteThread(IntPtr h, IntPtr a, IntPtr s, IntPtr start, IntPtr p, int f, IntPtr tid);
+            public static int Go(int pid, string dll){
+              IntPtr h = OpenProcess(0x1F0FFF, false, pid);
+              if (h == IntPtr.Zero) return -1;
+              byte[] b = System.Text.Encoding.Unicode.GetBytes(dll + "\0");
+              IntPtr mem = VirtualAllocEx(h, IntPtr.Zero, (IntPtr)b.Length, 0x3000, 0x04);
+              if (mem == IntPtr.Zero) return -2;
+              IntPtr w; WriteProcessMemory(h, mem, b, (IntPtr)b.Length, out w);
+              IntPtr la = GetProcAddress(GetModuleHandle("kernel32.dll"), "LoadLibraryW");
+              IntPtr th = CreateRemoteThread(h, IntPtr.Zero, IntPtr.Zero, la, mem, 0, IntPtr.Zero);
+              if (th == IntPtr.Zero) return -3;
+              return 0;
+            }
+          }
+          '@
+          Add-Type -TypeDefinition $code -Language CSharp
+          Write-Host "inject rc=$([Inj2]::Go($p.Id,'D:\dp.dll'))"
+          for ($i = 0; $i -lt 160; $i++) {
+            Start-Sleep -Seconds 8
+            $u = Get-ChildItem D:\Dumper-7 -Recurse -Filter *.usmap -ErrorAction SilentlyContinue
+            if ($u) { Write-Host "USMAP OK $($u[0].FullName) $($u[0].Length)"; break }
+            if ($i % 4 -eq 0) {
+              $mb = if ($p.HasExited) { 'dead' } else { [int]($p.WorkingSet64/1MB) }
+              Write-Host "[$i] ws=$mb files=$((Get-ChildItem D:\Dumper-7 -Recurse -File -ErrorAction SilentlyContinue).Count)"
+            }
+          }
+          Get-ChildItem D:\Dumper-7 -Recurse -ErrorAction SilentlyContinue | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
+          if (Test-Path D:\Dumper-7\dump.log) { Write-Host "--- dumplog"; Get-Content D:\Dumper-7\dump.log -Tail 120 | Write-Host }
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-usmap9
+          path: |
+            D:/Dumper-7/**
+            D:/u.log
+            D:/u_out.txt
+            D:/u_err.txt
+          if-no-files-found: warn
+          retention-days: 7
