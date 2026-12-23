@@ -103,6 +103,16 @@ jobs:
             df -h /
           } 2>&1 | tee out/run.log | tail -300
 
+      - name: 诊断导出产物
+        if: always()
+        run: |
+          echo '--- dirs ---'
+          find out -maxdepth 3 -type d | head -30
+          echo '--- ext count ---'
+          find out -type f -name '*.*' | sed 's/.*\.//' | sort | uniq -c | sort -rn | head -15
+          echo '--- log tail ---'
+          tail -40 out/run.log 2>/dev/null || true
+
       - name: Probe dump
         if: always()
         run: |
