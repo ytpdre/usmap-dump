@@ -1,0 +1,77 @@
+name: tg-usmap6
+on:
+  workflow_dispatch:
+    inputs:
+      sleep:
+        description: "dumper sleep"
+        required: false
+        default: "60"
+permissions:
+  contents: write
+
+jobs:
+  dump:
+    runs-on: windows-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch and merge
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg | Select-Object -Last 1
+          python .github/scripts/merge_tg.py D:\tg D:\vol | Select-Object -Last 1
+      - name: Extract game
+        shell: pwsh
+        run: |
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-phttps://t.me/HYCF001" -oD:\game D:\vol\EMI.7z | Select-Object -Last 2
+          Remove-Item D:\vol\EMI.7z -Force
+      - name: Prereq
+        shell: pwsh
+        run: |
+          $pre = Get-ChildItem D:\game -Recurse -Filter UEPrereqSetup_x64.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($pre) { Start-Process -FilePath $pre.FullName -ArgumentList '/quiet','/norestart' -Wait -ErrorAction SilentlyContinue }
+          curl.exe -sSL -o D:\vc.exe https://aka.ms/vs/17/release/vc_redist.x64.exe
+          Start-Process -FilePath D:\vc.exe -ArgumentList '/install','/quiet','/norestart' -Wait
+          Write-Host "prereq ok"
+      - name: Diagnose
+        shell: pwsh
+        run: |
+          $ship = Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          $bin = $ship.DirectoryName
+          $variants = @(
+            @{n='U1'; a=@('..\..\..\EmiliasPLAYROOM\EmiliasPLAYROOM.uproject','-unattended','-nullrhi','-nosound','-nosplash','-windowed','-ResX=640','-ResY=480')},
+            @{n='U2'; a=@('..\..\..\EmiliasPLAYROOM\EmiliasPLAYROOM.uproject','-unattended','-nullrhi','-nosound','-nosplash','-RenderOffscreen','-windowed','-ResX=640','-ResY=480')},
+            @{n='U3'; a=@('-unattended','-nullrhi','-nosound','-nosplash')}
+          )
+          foreach ($v in $variants) {
+            Write-Host "==== $($v.n) : $($v.a -join ' ')"
+            $p = Start-Process -FilePath $ship.FullName -ArgumentList $v.a -WorkingDirectory $bin -PassThru
+            $prev = @{}
+            for ($i = 0; $i -lt 10; $i++) {
+              Start-Sleep -Seconds 12
+              if ($p.HasExited) { Write-Host "[$i] exited hex=$('{0:X8}' -f $p.ExitCode)"; break }
+              $mods = @(); try { $mods = $p.Modules | ForEach-Object { $_.ModuleName } } catch {}
+              $new = $mods | Where-Object { -not $prev.ContainsKey($_) }
+              foreach ($m in $new) { $prev[$m] = 1 }
+              $title = ''; try { $title = (Get-Process -Id $p.Id).MainWindowTitle } catch {}
+              Write-Host "[$i] ws=$([int]($p.WorkingSet64/1MB))MB th=$($p.Threads.Count) mods=$($mods.Count) win='$title' new=$($new -join ',')"
+            }
+            Write-Host "--- last 60 modules: $(($prev.Keys | Select-Object -Last 60) -join ', ')"
+            if (-not $p.HasExited) { Write-Host "--- main thread state: $((Get-Process -Id $p.Id).Threads | ForEach-Object { $_.ThreadState + '/' + $_.WaitReason } | Group-Object | ForEach-Object { $_.Name + 'x' + $_.Count }) -join ', ' )"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+          }
+          Write-Host "--- app event log (last 10)"
+          Get-WinEvent -LogName Application -MaxEvents 10 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "$($_.TimeCreated) [$($_.LevelDisplayName)] $($_.ProviderName): $($_.Message.Substring(0,[Math]::Min(200,$_.Message.Length)))" }
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-usmap6
+          path: |
+            D:/Dumper-7/**
+          if-no-files-found: warn
+          retention-days: 7
