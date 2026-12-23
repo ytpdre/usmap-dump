@@ -1,0 +1,83 @@
+name: tg-pass5
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "note"
+        required: false
+        default: "pass5"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch archive parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /opt/tg
+          python3 .github/scripts/fetch_tg.py /opt/tg 2>&1 | tail -3
+
+      - name: Merge into single 7z
+        run: |
+          set -euo pipefail
+          cd /opt/tg
+          mkdir -p vol1 vol2 vol
+          tar -xzf CV.001.tgz -C vol1
+          tar -xzf CV.002.tgz -C vol2
+          mv vol1/* vol/emi.001
+          mv vol2/* vol/emi.002
+          cp CV.003.tgz vol/emi.003
+          rm -f CV.001.tgz CV.002.tgz CV.003.tgz
+          cat vol/emi.001 vol/emi.002 vol/emi.003 > /opt/tg/EMI.7z
+          rm -rf vol vol1 vol2
+          ls -l /opt/tg/EMI.7z
+
+      - name: Extract non-encrypted entries
+        run: |
+          set +e
+          export LANG=C.UTF-8 LC_ALL=C.UTF-8
+          sudo apt-get update -qq >/dev/null 2>&1
+          sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+          7z l -slt /opt/tg/EMI.7z > /opt/tg/list.txt 2>&1
+          7z x -y -o/opt/tg/part /opt/tg/EMI.7z > /opt/tg/x1.log 2>&1
+          echo "exit=$?"; tail -5 /opt/tg/x1.log
+          echo "==== extracted files"
+          find /opt/tg/part -type f -printf "%s %p\n" | head -40
+          echo "==== small txt/url contents"
+          find /opt/tg/part -type f \( -iname "*.url" -o -iname "*.txt" -o -iname "*.nfo" -o -iname "*.htm*" \) | head -10 | while read f; do echo "--- $f"; iconv -f GBK -t UTF-8 "$f" 2>/dev/null | head -15 || head -15 "$f"; done
+
+      - name: py7zr password probe
+        run: |
+          set +e
+          python3 -m pip install -q py7zr 2>&1 | tail -1
+          python3 - <<'PY'
+          import py7zr
+          cands=["migames.org","miami123","2854634039","6955","hycf001","HYCF001","Hy3001","hycf",
+                 "www.hycf001.com","hycf001.com","@hycf001","tg@hycf001","123456","123","888888",
+                 "EmiliasPLAYROOM","acg","acgkk","t.me/HYCF001","HYCF","hy3001","acgkk.com","acgbz.com"]
+          target=None
+          with py7zr.SevenZipFile('/opt/tg/EMI.7z','r') as z:
+              infos=[i for i in z.list() if not i.is_directory and (i.filename or '').lower().endswith('.exe')]
+              infos.sort(key=lambda i: i.uncompressed or 0)
+              target=infos[0].filename if infos else None
+          print("target=",target)
+          for p in cands:
+              try:
+                  with py7zr.SevenZipFile('/opt/tg/EMI.7z','r',password=p) as z:
+                      z.extract(path='/opt/out2', targets=[target])
+                  import os
+                  f='/opt/out2/'+target
+                  if os.path.exists(f) and os.path.getsize(f)>0:
+                      print("PASSWORD_OK=[%s] size=%d"%(p,os.path.getsize(f))); break
+                  else:
+                      print("fail [%s] no output"%p)
+              except Exception as e:
+                  print("fail [%s] %s: %s"%(p,type(e).__name__,str(e)[:80]))
+          PY
