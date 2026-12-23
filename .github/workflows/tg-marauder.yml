@@ -1,0 +1,56 @@
+name: tg-marauder
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  marauder:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache game
+        id: gc
+        uses: actions/cache@v4
+        with:
+          path: D:\game
+          key: emilia-game-b12645272-v1
+      - name: Prepare
+        if: steps.gc.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg | Select-Object -Last 1
+          python .github/scripts/merge_tg.py D:\tg D:\vol | Select-Object -Last 1
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-phttps://t.me/HYCF001" -oD:\game D:\vol\EMI.7z | Select-Object -Last 2
+          Remove-Item D:\vol\EMI.7z,D:\tg -Recurse -Force -ErrorAction SilentlyContinue
+          exit 0
+      - name: Marauder
+        shell: pwsh
+        run: |
+          python -m pip install --quiet --disable-pip-version-check marauder
+          python -m usmap_generator --version
+          $root = Split-Path (Split-Path (Split-Path (Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1).DirectoryName))
+          $ship = (Get-ChildItem $root -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1).FullName
+          $paks = (Get-ChildItem $root -Recurse -Directory -Filter Paks | Select-Object -First 1).FullName
+          Write-Host "SHIP=$ship"; Write-Host "PAKS=$paks"
+          Get-ChildItem $root -Recurse -Include 'oo2core*.dll','oo2core*.so' -ErrorAction SilentlyContinue | Select-Object FullName,Length | Format-Table | Out-String | Write-Host
+          New-Item -ItemType Directory -Force -Path D:\out | Out-Null
+          python -m usmap_generator generate "$ship" --paks "$paks" -o D:\out\EmiliaPLAYROOM.usmap --report D:\out\report.json --per-asset
+          Write-Host "exit=$LASTEXITCODE"
+          Get-ChildItem D:\out | Select-Object Name,Length | Format-Table | Out-String | Write-Host
+          if (Test-Path D:\out\report.json) { Get-Content D:\out\report.json -Raw | Write-Host }
+          exit 0
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-usmap-marauder
+          path: |
+            D:/out/**
+          if-no-files-found: warn
+          retention-days: 14
