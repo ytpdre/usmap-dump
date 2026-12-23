@@ -1,0 +1,68 @@
+name: tg-pass6
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "note"
+        required: false
+        default: "pass6"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch archive parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /opt/tg
+          python3 .github/scripts/fetch_tg.py /opt/tg 2>&1 | tail -3
+
+      - name: Merge into single 7z
+        run: |
+          set -euo pipefail
+          cd /opt/tg
+          mkdir -p vol1 vol2 vol
+          tar -xzf CV.001.tgz -C vol1
+          tar -xzf CV.002.tgz -C vol2
+          mv vol1/* vol/emi.001
+          mv vol2/* vol/emi.002
+          cp CV.003.tgz vol/emi.003
+          rm -f CV.001.tgz CV.002.tgz CV.003.tgz
+          cat vol/emi.001 vol/emi.002 vol/emi.003 > /opt/tg/EMI.7z
+          rm -rf vol vol1 vol2
+          ls -l /opt/tg/EMI.7z
+
+      - name: Grab non-encrypted notes
+        run: |
+          set +e
+          export LANG=C.UTF-8 LC_ALL=C.UTF-8
+          sudo apt-get update -qq >/dev/null 2>&1
+          sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+          7z x -y -o/opt/tg/part -i!*.url -i!*.txt -i!*.nfo -i!*.htm -i!*.html /opt/tg/EMI.7z > /opt/tg/x2.log 2>&1
+          tail -4 /opt/tg/x2.log
+          find /opt/tg/part -type f -printf "%s %p\n" | head -30
+          find /opt/tg/part -type f | head -12 | while read f; do echo "--- $f"; iconv -f GBK -t UTF-8 "$f" 2>/dev/null | head -12 | tr -d '\000'; done
+
+      - name: Password sweep
+        run: |
+          set +e
+          export LANG=C.UTF-8 LC_ALL=C.UTF-8
+          sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+          for p in "migames.org" "miami123" "2854634039" "6955" "hycf001" "HYCF001" "Hy3001" "hycf" \
+                   "www.hycf001.com" "hycf001.com" "@hycf001" "tg@hycf001" "123456" "123" "888888" \
+                   "EmiliasPLAYROOM" "acg" "acgkk" "t.me/HYCF001" "HYCF" "hy3001" "acgkk.com" "acgbz.com" \
+                   "www.acgkk.com" "hycf.top" "HYCF001.COM" "1234" "0000" "qq123456" "a123456"; do
+            s=$(date +%s)
+            out=$(7z t -y "-p$p" /opt/tg/EMI.7z 2>&1 | tail -6)
+            e=$(date +%s)
+            echo "===== [$p] $((e-s))s"
+            echo "$out" | sed 's/^/    /'
+            echo "$out" | grep -q "Everything is Ok" && { echo "PASSWORD_OK=[$p]"; break; }
+          done
