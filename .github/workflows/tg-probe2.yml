@@ -1,0 +1,75 @@
+name: tg-probe2
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "note"
+        required: false
+        default: "probe2"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch archive parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /opt/tg
+          python3 .github/scripts/fetch_tg.py /opt/tg 2>&1 | tail -8
+          ls -l /opt/tg
+          df -h /opt
+
+      - name: Unwrap inner volumes
+        run: |
+          cd /opt/tg
+          mkdir -p vol
+          for f in CV.001 CV.002 CV.003; do
+            echo "########## member of $f"
+            tar -tzvf "$f.tgz" 2>/dev/null | head -5 || echo "  not tar.gz"
+            tar -xzf "$f.tgz" -C vol 2>/dev/null || echo "  extract failed"
+          done
+          ls -l vol
+          echo "---- heads"
+          for g in vol/*; do
+            echo "$g  $(stat -c %s "$g")  $(head -c 16 "$g" | od -An -tx1 | tr -d ' \n')"
+          done
+
+      - name: 7z list if volume archive
+        run: |
+          set +e
+          cd /opt/tg/vol
+          sudo apt-get update -qq >/dev/null 2>&1
+          sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+          which 7z || which 7za || echo "no 7z"
+          i=0
+          for g in *; do
+            i=$((i+1))
+            mv -- "$g" "emi.$(printf %03d $i)" 2>/dev/null
+          done
+          ls -l
+          echo "==== 7z l emi.001"
+          7z l emi.001 2>&1 | head -60
+          echo "==== 7z t emi.001"
+          7z t emi.001 2>&1 | tail -15
+
+      - name: Extract and locate exe
+        run: |
+          set +e
+          cd /opt/tg/vol
+          7z x -y -o/opt/tg/game emi.001 > /opt/tg/x.log 2>&1
+          echo "exit=$?"
+          tail -20 /opt/tg/x.log
+          df -h /opt
+          echo "==== top levels"
+          find /opt/tg/game -maxdepth 3 -type d | head -40
+          echo "==== exe files"
+          find /opt/tg/game -iname "*.exe" -printf "%s %p\n" 2>/dev/null | sort -rn | head -30
+          echo "==== total size"
+          du -sh /opt/tg/game 2>/dev/null
