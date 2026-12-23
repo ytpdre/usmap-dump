@@ -1,0 +1,160 @@
+name: tg-usmap2
+on:
+  workflow_dispatch:
+    inputs:
+      sleep:
+        description: "sleep before dump"
+        required: false
+        default: "60"
+permissions:
+  contents: write
+
+jobs:
+  dump:
+    runs-on: windows-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch archive parts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg | Select-Object -Last 2
+
+      - name: Merge parts
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python .github/scripts/merge_tg.py D:\tg D:\vol | Select-Object -Last 2
+
+      - name: Extract game
+        shell: pwsh
+        run: |
+          $7z = "C:\Program Files\7-Zip\7z.exe"
+          & $7z x -y "-phttps://t.me/HYCF001" -oD:\game D:\vol\EMI.7z | Select-Object -Last 6
+          if ($LASTEXITCODE -ne 0) { throw "7z failed" }
+          Remove-Item D:\vol\EMI.7z -Force
+
+      - name: Inspect launcher
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem D:\game -Recurse -Filter EmiliasPLAYROOM.exe | Select-Object -First 1
+          Write-Host "EXE $($exe.FullName) len=$($exe.Length)"
+          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+          $ascii = [Text.Encoding]::ASCII.GetString($bytes)
+          $uni = [Text.Encoding]::Unicode.GetString($bytes)
+          $hits = [regex]::Matches($ascii + "`n" + $uni, '[ -~]{4,}') | ForEach-Object { $_.Value }
+          $hits | Where-Object { $_ -match 'Shipping|project|uproject|Engine|Binaries|\.exe|dll' } | Select-Object -Unique | Select-Object -First 60 | Write-Host
+          Get-ChildItem $exe.DirectoryName | Select-Object Name,Length
+
+      - name: Launch attempts
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem D:\game -Recurse -Filter EmiliasPLAYROOM.exe | Select-Object -First 1
+          $wd = $exe.DirectoryName
+          $ship = Get-ChildItem D:\game -Recurse -Filter "UnrealGame-Win64-Shipping.exe" | Select-Object -First 1
+          Write-Host "SHIP $($ship.FullName)"
+          function Snap($tag) {
+            $p = Get-Process | Where-Object { $_.ProcessName -match 'PLAYROOM|Shipping|Crash|Unreal' }
+            Write-Host "[$tag] " + (($p | ForEach-Object { "$($_.ProcessName)#$($_.Id):$([int]($_.WorkingSet64/1MB))MB" }) -join ', ')
+          }
+          $mp = @(
+            @{n='A-std'; f=$exe.FullName; w=$wd; a=@('-windowed','-ResX=640','-ResY=480','-nosound','-NOSPLASH')},
+            @{n='B-nullrhi'; f=$exe.FullName; w=$wd; a=@('-windowed','-ResX=640','-ResY=480','-nosound','-nullrhi','-NOSPLASH')},
+            @{n='C-ship'; f=$ship.FullName; w=$ship.DirectoryName; a=@('-windowed','-ResX=640','-ResY=480','-nosound','-nullrhi','-NOSPLASH','-project=EmiliasPLAYROOM')}
+          )
+          foreach ($m in $mp) {
+            Write-Host "==== attempt $($m.n) -> $($m.f)"
+            $out = "D:\launch_$($m.n).out"; $err = "D:\launch_$($m.n).err"
+            $pr = Start-Process -FilePath $m.f -ArgumentList $m.a -WorkingDirectory $m.w -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            Write-Host "pid=$($pr.Id)"
+            $ok = $false
+            for ($i = 0; $i -lt 16; $i++) {
+              Start-Sleep -Seconds 15
+              Snap "$($m.n)-$i"
+              $sh = Get-Process | Where-Object { $_.ProcessName -eq "UnrealGame-Win64-Shipping" }
+              if ($sh) { $ok = $true; break }
+              if ($pr.HasExited) { Write-Host "launcher exited code=$($pr.ExitCode)"; break }
+            }
+            if (Test-Path $out) { Write-Host "--- stdout"; Get-Content $out -Tail 20 | Write-Host }
+            if (Test-Path $err) { Write-Host "--- stderr"; Get-Content $err -Tail 20 | Write-Host }
+            Get-Process | Where-Object { $_.ProcessName -match 'PLAYROOM|Shipping' } | ForEach-Object { Write-Host "cleanup kill $($_.ProcessName)#$($_.Id)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+            if ($ok) { Write-Host "SHIPPING UP at attempt $($m.n)"; break }
+          }
+          Write-Host "==== event log"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-20)} -MaxEvents 15 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "[$($_.LevelDisplayName)] $($_.ProviderName): $($_.Message.Substring(0,[Math]::Min(220,$_.Message.Length)))" }
+
+      - name: Real launch and inject
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem D:\game -Recurse -Filter EmiliasPLAYROOM.exe | Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path D:\Dumper-7,D:\dp | Out-Null
+          curl.exe -sSL -o D:\dp\Dumper-7.dll https://github.com/Encryqed/Dumper-7/releases/download/v7.1.0/Dumper-7.dll
+          @"
+          [Settings]
+          SleepTimeout=${{ github.event.inputs.sleep }}
+          SDKGenerationPath=D:\Dumper-7
+          LogFilePath=D:\Dumper-7\dump.log
+          ShouldAutoUnload=1
+          ExecuteSDKTestScript=0
+          "@ | Out-File -Encoding ascii D:\dp\Dumper-7.ini
+          $pr = Start-Process -FilePath $exe.FullName -ArgumentList @('-windowed','-ResX=640','-ResY=480','-nosound','-NOSPLASH') -WorkingDirectory $exe.DirectoryName -PassThru
+          $shipPid = 0
+          for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Seconds 12
+            $sh = Get-Process | Where-Object { $_.ProcessName -eq "UnrealGame-Win64-Shipping" }
+            Write-Host "wait $i : " + (($sh | ForEach-Object { "$($_.ProcessName)#$($_.Id):$([int]($_.WorkingSet64/1MB))MB" }) -join ',')
+            if ($sh) { $shipPid = ($sh | Select-Object -First 1).Id; break }
+          }
+          if ($shipPid -eq 0) { Write-Host "NO SHIPPING"; exit 0 }
+          $code = @'
+          using System; using System.Runtime.InteropServices;
+          public class Inj {
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(int a, bool b, int pid);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr VirtualAllocEx(IntPtr h, IntPtr addr, IntPtr size, int t, int p);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern bool WriteProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr n, out IntPtr w);
+            [DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string n);
+            [DllImport("kernel32.dll", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
+            [DllImport("kernel32.dll")] public static extern IntPtr CreateRemoteThread(IntPtr h, IntPtr a, IntPtr s, IntPtr start, IntPtr p, int f, IntPtr tid);
+            public static int Go(int pid, string dll){
+              IntPtr h = OpenProcess(0x1F0FFF, false, pid);
+              if (h == IntPtr.Zero) return -1;
+              byte[] b = System.Text.Encoding.Unicode.GetBytes(dll + "\0");
+              IntPtr mem = VirtualAllocEx(h, IntPtr.Zero, (IntPtr)b.Length, 0x3000, 0x04);
+              if (mem == IntPtr.Zero) return -2;
+              IntPtr w; WriteProcessMemory(h, mem, b, (IntPtr)b.Length, out w);
+              IntPtr la = GetProcAddress(GetModuleHandle("kernel32.dll"), "LoadLibraryW");
+              IntPtr th = CreateRemoteThread(h, IntPtr.Zero, IntPtr.Zero, la, mem, 0, IntPtr.Zero);
+              if (th == IntPtr.Zero) return -3;
+              return 0;
+            }
+          }
+          '@
+          Add-Type -TypeDefinition $code -Language CSharp
+          Write-Host "inject pid=$shipPid rc=$([Inj]::Go($shipPid, 'D:\dp\Dumper-7.dll'))"
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 6
+            if (Test-Path D:\Dumper-7\dump.log) { $t = Get-Content D:\Dumper-7\dump.log -Tail 1; Write-Host "[$i] $t" }
+            if (Get-ChildItem D:\Dumper-7 -Recurse -Filter *.usmap -ErrorAction SilentlyContinue) { Write-Host "USMAP OK"; break }
+          }
+          Get-ChildItem D:\Dumper-7 -Recurse | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
+          if (Test-Path D:\Dumper-7\dump.log) { Get-Content D:\Dumper-7\dump.log -Tail 60 | Write-Host }
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-usmap2
+          path: |
+            D:/Dumper-7/**/*.usmap
+            D:/Dumper-7/dump.log
+            D:/launch_*.out
+            D:/launch_*.err
+            D:/game/**/Saved/Logs/*.log
+          if-no-files-found: warn
+          retention-days: 7
