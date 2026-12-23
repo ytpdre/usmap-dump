@@ -179,4 +179,118 @@ internal static class ProbeX
             if (logPath != null) { try { File.AppendAllText(logPath, s); } catch { } }
         }
     }
+
+    // ---------- strong typed exports ----------
+    private static byte[]? BulkBytes(object? bulk)
+    {
+        if (bulk == null) return null;
+        try
+        {
+            var t = bulk.GetType();
+            var p = t.GetProperty("Data", BindingFlags.Public | BindingFlags.Instance | BindingFlags.NonPublic);
+            var v = p?.GetValue(bulk) as byte[];
+            if (v != null && v.Length > 0) return v;
+        }
+        catch { }
+        return null;
+    }
+
+    public static void ExportSoundsStrong(IEnumerable<UObject> objs, string outDir)
+    {
+        var dir = Path.Combine(outDir, "sound");
+        Directory.CreateDirectory(dir);
+        var idx = new StringBuilder("name\tformat\tbytes\tfile\tinternal\n");
+        int ok = 0, empty = 0, err = 0;
+        foreach (var o in objs)
+        {
+            try
+            {
+                byte[]? data = null; string fmt = "none";
+                var cfd = Member(o, "CompressedFormatData");
+                var formats = cfd == null ? null : Member(cfd, "Formats") as IDictionary;
+                if (formats != null && formats.Count > 0)
+                {
+                    foreach (DictionaryEntry de in formats)
+                    {
+                        var d = BulkBytes(de.Value);
+                        if (d != null && d.Length > (data?.Length ?? 0)) { data = d; fmt = (de.Key?.ToString() ?? "fmt"); }
+                    }
+                }
+                if (data == null)
+                {
+                    var rd = BulkBytes(Member(o, "RawData"));
+                    if (rd != null && rd.Length > 0) { data = rd; fmt = "pcm"; }
+                }
+                string fname = "";
+                if (data != null && data.Length > 0)
+                {
+                    var safe = string.Concat((o.Name ?? "sound").Split(Path.GetInvalidFileNameChars()));
+                    var ext = fmt.ToLowerInvariant() switch { "opus" => "opus", "ogg" => "ogg", "vorbis" => "ogg", "adpcm" => "wav", "pcm" => "pcm", "binkaudio" => "binka", _ => "bin" };
+                    fname = safe + "." + ext;
+                    File.WriteAllBytes(Path.Combine(dir, fname), data);
+                    ok++;
+                }
+                else empty++;
+                idx.AppendLine($"{o.Name}\t{fmt}\t{data?.Length ?? 0}\t{fname}\t{(o.ExportType ?? o.GetType().Name)}");
+            }
+            catch (Exception ex) { err++; if (err <= 5) Console.WriteLine($"[sound-err] {o?.Name} {ex.GetType().Name}: {ex.Message}"); }
+        }
+        File.WriteAllText(Path.Combine(dir, "sound_index.tsv"), idx.ToString());
+        Console.WriteLine($"[sound] total={ok + empty + err} exported={ok} empty={empty} err={err}");
+    }
+
+    public static void ExportMorphsStrong(List<UObject> meshes, List<UObject> morphObjs, string outDir)
+    {
+        var dir = Path.Combine(outDir, "morph");
+        Directory.CreateDirectory(dir);
+        var idx = new StringBuilder("source\tmorph\tlod\tverts\tbaseMeshVerts\tbytes\n");
+        int ok = 0, empty = 0, err = 0;
+        foreach (var o in morphObjs.Cast<UObject>().Concat(meshes))
+        {
+            try
+            {
+                var lods = Member(o, "MorphLODModels") as IEnumerable;
+                if (lods == null) { empty++; idx.AppendLine($"{o.Name}\t\t\t0\t0\t0"); continue; }
+                int i = 0, total = 0;
+                foreach (var lod in lods)
+                {
+                    var verts = Member(lod, "Vertices") as IEnumerable;
+                    var list = new List<byte>();
+                    int vc = 0;
+                    if (verts != null)
+                    {
+                        foreach (var v in verts)
+                        {
+                            var pd = Member(v, "PositionDelta");
+                            var td = Member(v, "TangentZDelta");
+                            var si = Member(v, "SourceIdx");
+                            float px = ToF(Member(pd, "X")), py = ToF(Member(pd, "Y")), pz = ToF(Member(pd, "Z"));
+                            float tx = ToF(Member(td, "X")), ty = ToF(Member(td, "Y")), tz = ToF(Member(td, "Z"));
+                            foreach (var f in new[] { px, py, pz, tx, ty, tz }) list.AddRange(BitConverter.GetBytes(f));
+                            list.AddRange(BitConverter.GetBytes(System.Convert.ToUInt32(si ?? 0u)));
+                            vc++;
+                        }
+                    }
+                    var bmv = Member(lod, "NumBaseMeshVerts");
+                    idx.AppendLine($"{o.Name}\t{o.Name}\t{i}\t{vc}\t{bmv}\t{list.Count}");
+                    if (list.Count > 0)
+                    {
+                        var safe = string.Concat((o.Name ?? "morph").Split(Path.GetInvalidFileNameChars()));
+                        File.WriteAllBytes(Path.Combine(dir, $"{safe}.lod{i}.morphdelta.bin"), list.ToArray());
+                        total++;
+                    }
+                    i++;
+                }
+                if (total > 0) ok++; else empty++;
+            }
+            catch (Exception ex) { err++; if (err <= 5) Console.WriteLine($"[morph-err] {o?.Name} {ex.GetType().Name}: {ex.Message}"); }
+        }
+        File.WriteAllText(Path.Combine(dir, "morph_index.tsv"), idx.ToString());
+        Console.WriteLine($"[morph] objs={ok + empty + err} withData={ok} empty={empty} err={err}");
+    }
+
+    private static float ToF(object? o)
+    {
+        try { return o == null ? 0f : System.Convert.ToSingle(o); } catch { return 0f; }
+    }
 }
