@@ -1,0 +1,72 @@
+name: tg-usmap8
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch merge extract
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg | Select-Object -Last 1
+          python .github/scripts/merge_tg.py D:\tg D:\vol | Select-Object -Last 1
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-phttps://t.me/HYCF001" -oD:\game D:\vol\EMI.7z | Select-Object -Last 2
+          Remove-Item D:\vol\EMI.7z -Force
+          $pre = Get-ChildItem D:\game -Recurse -Filter UEPrereqSetup_x64.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($pre) { Start-Process -FilePath $pre.FullName -ArgumentList '/quiet','/norestart' -Wait -ErrorAction SilentlyContinue }
+          curl.exe -sSL -o D:\vc.exe https://aka.ms/vs/17/release/vc_redist.x64.exe
+          Start-Process -FilePath D:\vc.exe -ArgumentList '/install','/quiet','/norestart' -Wait
+      - name: Rhi test
+        shell: pwsh
+        run: |
+          $ship = Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          $bin = $ship.DirectoryName
+          $game = Split-Path (Split-Path $bin)
+          Write-Host "GAME=$game"
+          Get-ChildItem $game -Force | Select-Object Name,Mode | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          New-Item -ItemType Directory -Force -Path (Join-Path $game 'EmiliasPLAYROOM') | Out-Null
+          $proj = Join-Path $game 'EmiliasPLAYROOM\EmiliasPLAYROOM.uproject'
+          '{"FileVersion":3,"EngineAssociation":"5.1","Category":"","Description":""}' | Out-File -Encoding ascii $proj
+          Write-Host "proj=$proj exists=$(Test-Path $proj)"
+
+          $sets = @(
+            @{n='R1'; a=@("$proj",'-unattended','-nosound','-nosplash','-windowed','-ResX=1280','-ResY=720','-stdout','-FullStdOutLogOutput','-abslog=D:\r1.log')},
+            @{n='R2'; a=@("$proj",'-unattended','-nosound','-nosplash','-windowed','-ResX=1280','-ResY=720','-d3d11','-stdout','-FullStdOutLogOutput','-abslog=D:\r2.log')},
+            @{n='R3'; a=@("$proj",'-unattended','-nosound','-nosplash','-nullrhi','-stdout','-FullStdOutLogOutput','-abslog=D:\r3.log')}
+          )
+          foreach ($s in $sets) {
+            Write-Host "######## $($s.n)"
+            $o = "D:\o_$($s.n).txt"; $e = "D:\e_$($s.n).txt"
+            $p = Start-Process -FilePath $ship.FullName -ArgumentList $s.a -WorkingDirectory $bin -PassThru -NoNewWindow -RedirectStandardOutput $o -RedirectStandardError $e
+            for ($i = 0; $i -lt 8; $i++) {
+              Start-Sleep -Seconds 12
+              if ($p.HasExited) { Write-Host "[$i] exited hex=$('{0:X8}' -f $p.ExitCode)"; break }
+              $p.Refresh()
+              Write-Host "[$i] ws=$([int]($p.WorkingSet64/1MB))MB cpu=$([math]::Round($p.TotalProcessorTime.TotalSeconds,1))s read=$([int]($p.ReadOperationCount)) th=$($p.Threads.Count)"
+            }
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            foreach ($f in @($o,$e,"D:\$($s.n.ToLower()).log")) {
+              if (Test-Path $f) { Write-Host "--- $f ($((Get-Item $f).Length))"; Get-Content $f -Tail 40 | Write-Host }
+            }
+            Start-Sleep -Seconds 2
+          }
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-rhi
+          path: |
+            D:/o_*.txt
+            D:/e_*.txt
+            D:/r*.log
+          if-no-files-found: warn
+          retention-days: 7
