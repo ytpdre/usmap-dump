@@ -1,0 +1,40 @@
+name: usmap-inspect
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  i:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: pip install -q marauder
+      - name: Inspect
+        run: |
+          set -uo pipefail
+          python - <<'EOF'
+          import marauder, pkgutil, inspect, os
+          print("pkg", os.path.dirname(marauder.__file__))
+          for m in pkgutil.walk_packages([os.path.dirname(marauder.__file__)], 'marauder.'):
+              print(" mod", m.name)
+          EOF
+          echo "=== cli help ==="
+          marauder inspect --help 2>&1 | head -40
+      - name: Structs
+        run: |
+          set -uo pipefail
+          python - <<'EOF'
+          import os,sys
+          try:
+              from marauder.usmap import Usmap
+              print("Usmap ok")
+          except Exception as e:
+              print("import fail", e)
+              import marauder, pkgutil
+              print([m.name for m in pkgutil.walk_packages(marauder.__path__,'marauder.')])
+          EOF
