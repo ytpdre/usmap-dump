@@ -232,143 +232,9 @@ internal static class Program
 
         if (mode == "probe")
         {
-            var probeP = Make(EGame.GAME_UE5_EA_Legacy, true);
-            var samples = probeP.Files.Keys.Where(k => k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)
-                                                       && k.IndexOf("/Engine/", StringComparison.OrdinalIgnoreCase) < 0)
-                                            .Take(12).ToList();
-            probeP.Dispose();
-            var order = new List<EGame>();
-            foreach (var name in new[] { "GAME_UE5_9", "GAME_UE5_8", "GAME_UE5_7", "GAME_UE5_6", "GAME_UE5_5", "GAME_UE5_4", "GAME_UE5_3", "GAME_UE5_2", "GAME_UE5_1", "GAME_UE5_0", "GAME_UE5_EA", "GAME_UE5_EA_Legacy" })
-                if (Enum.TryParse<EGame>(name, true, out var g) && !order.Contains(g)) order.Add(g);
-            foreach (var g in games) if (!order.Contains(g)) order.Add(g);
-            var bestOk = -1;
-            foreach (var g in order)
-            {
-                var ok = 0;
-                try
-                {
-                    var p = Make(g, true);
-                    foreach (var s in samples) { try { p.LoadPackage(s).GetExports().ToList(); ok++; } catch { } }
-                    p.Dispose();
-                }
-                catch { }
-                Console.WriteLine($"[probe] {g} ok={ok}/{samples.Count}");
-                if (ok > bestOk) { bestOk = ok; game = g; }
-            }
-            Console.WriteLine($"[winner] {game} ok={bestOk}");
-            mode = "all";
-        }
-
-        if (mode == "meshdiag")
-        {
-            var tryGames = new List<EGame> { EGame.GAME_UE5_EA_Legacy, EGame.GAME_UE5_0, EGame.GAME_UE5_EA };
-            if (!string.IsNullOrEmpty(forcedGame) && Enum.TryParse<EGame>(forcedGame, true, out var fg2) && !tryGames.Contains(fg2))
-                tryGames.Insert(0, fg2);
-            foreach (var g in tryGames)
-            {
-                Console.WriteLine($"[diag] ############ game={g} ############");
-                DefaultFileProvider dp = null;
-                try { dp = Make(g, true); }
-                catch (Exception e) { Console.WriteLine($"[diag] init-fail {e.GetType().Name}: {e.Message}"); continue; }
-
-                var cand = dp.Files.Keys.Where(k => k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)
-                                                     && k.IndexOf("/Engine/", StringComparison.OrdinalIgnoreCase) < 0
-                                                     && (string.IsNullOrEmpty(filter) || k.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0))
-                                        .ToList();
-                Console.WriteLine($"[diag] game={g} candidate-uassets={cand.Count}");
-                DumpUsmap(dp);
-                var found = 0;
-                var scanned = 0;
-                foreach (var k in cand)
-                {
-                    scanned++;
-                    USkeletalMesh sm = null;
-                    List<UObject> exps = null;
-                    try { exps = dp.LoadPackage(k).GetExports().ToList(); sm = exps.OfType<USkeletalMesh>().FirstOrDefault(); }
-                    catch (Exception e) { if (loadLog++ < 3) Console.WriteLine($"[diag] load-fail {k} {e.GetType().Name}: {e.Message}"); continue; }
-                    if (sm == null) continue;
-                    found++;
-                    Console.WriteLine($"[diag] hit {k}");
-                    foreach (var ex in exps)
-                    {
-                        if (ex == null || ex.ExportType != "Skeleton") continue;
-                        Console.WriteLine($"[diag] sibling-skeleton={ex.Name}");
-                        DumpTags(ex, "skeleton");
-                    }
-                    DiagMesh(sm, outDir);
-                    if (found >= 3) break;
-                    if (scanned > 400) break;
-                }
-                Console.WriteLine($"[diag] game={g} meshes-found={found} scanned={scanned}");
-                dp.Dispose();
-                if (found > 0) break;
-            }
-            Console.WriteLine($"[done] mode=meshdiag elapsed={sw.Elapsed.TotalMinutes:F1}min");
-            return 0;
-        }
-
-        if (!string.IsNullOrEmpty(forcedGame) && Enum.TryParse<EGame>(forcedGame, true, out var fg)) game = fg;
-        Console.WriteLine($"[game] {game} usmap={useUsmap}");
-
-        var provider = Make(game, useUsmap);
-        var assetKeys = provider.Files.Keys.Where(k => k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)
-                                                       && k.IndexOf("/Engine/", StringComparison.OrdinalIgnoreCase) < 0).ToList();
-        Console.WriteLine($"[files] uasset={assetKeys.Count}");
-
-        var anims = new List<UObject>();
-        var meshes = new List<UObject>();
-        var skeletons = new List<UObject>();
-        var statics = new List<UObject>();
-        var sounds = new List<UObject>();
-        var morphs = new List<UObject>();
-        var typeCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var loadErrs = 0;
-        var done = 0;
-        foreach (var k in assetKeys)
-        {
-            done++;
-            if (!string.IsNullOrEmpty(filter) && k.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
             try
             {
-                foreach (var ex in provider.LoadPackage(k).GetExports())
-                {
-                    var t = ex.ExportType ?? ex.GetType().Name;
-                    typeCounts[t] = typeCounts.GetValueOrDefault(t) + 1;
-                    if (ex is UAnimationAsset) anims.Add(ex);
-                    else if (ex is USkeletalMesh) meshes.Add(ex);
-                    else if (ex is USkeleton) skeletons.Add(ex);
-                    else if (t == "StaticMesh") statics.Add(ex);
-                    else if (t == "SoundWave") sounds.Add(ex);
-                    else if (t == "MorphTarget") morphs.Add(ex);
-                }
-            }
-            catch (Exception e)
-            {
-                loadErrs++;
-                if (loadErrs <= 5) Console.WriteLine("[loaderr] " + k + " " + e.GetType().Name + ": " + e.Message);
-            }
-            if (done % 500 == 0)
-                Console.WriteLine($"[progress] {done}/{assetKeys.Count} anims={anims.Count} meshes={meshes.Count} skels={skeletons.Count} errs={loadErrs} {sw.Elapsed.TotalSeconds:F0}s");
-            if (limit > 0 && anims.Count + meshes.Count >= limit) break;
-        }
-        Console.WriteLine($"[collect] anims={anims.Count} meshes={meshes.Count} skels={skeletons.Count} loadErrs={loadErrs}");
-        var top = new StringBuilder();
-        foreach (var kv in typeCounts.OrderByDescending(x => x.Value).Take(40)) top.AppendLine($"{kv.Value}\t{kv.Key}");
-        Console.WriteLine("[types]\n" + top);
-        await File.WriteAllTextAsync(Path.Combine(outDir, "types.txt"), top.ToString());
-
-        var wantMesh = mode is "mesh" or "all";
-        var wantAnim = mode is "anim" or "all";
-        var wantExtra = mode is "extra";
-        var wantStatic = wantExtra || mode == "static" || mode == "staticall";
-        var wantSound = wantExtra || mode == "sound" || mode == "soundall";
-        var wantMorph = wantExtra || mode == "morph" || mode == "morphall";
-        Console.WriteLine($"[counts] static={statics.Count} sound={sounds.Count} morph={morphs.Count}");
-        if (mode == "probe")
-        {
-            try
-            {
-                Console.WriteLine("[probe] branch entered statics=" + statics.Count);
+                Console.WriteLine("[probe] branch entered statics=" + statics.Count + " sounds=" + sounds.Count);
                 var probeLog = Path.Combine(outDir, "probe.txt");
                 ProbeX.Dump(statics, "static", 2, probeLog);
                 ProbeX.Dump(sounds, "sound", 3, probeLog);
@@ -377,19 +243,41 @@ internal static class Program
                 Console.WriteLine("[probe] done file=" + probeLog + " exists=" + File.Exists(probeLog));
             }
             catch (Exception ex) { Console.WriteLine("[probe-err] " + ex); }
-            foreach (var sm in statics.Take(6))
+            foreach (var so in statics.Take(6))
             {
                 try
                 {
-                    var rd = sm.RenderData;
-                    Console.WriteLine($"[sm] {sm.Name} renderData={(rd == null ? "null" : "ok")} lods={(rd?.LODs == null ? -1 : rd.LODs.Length)} nanite={(rd?.NaniteResources != null)}");
+                    var ty = so.GetType();
+                    var rd = ty.GetProperty("RenderData")?.GetValue(so);
+                    object lods = null, nanite = null, bounds = null;
+                    if (rd != null) { var rt = rd.GetType(); lods = rt.GetProperty("LODs")?.GetValue(rd); nanite = rt.GetProperty("NaniteResources")?.GetValue(rd); bounds = rt.GetProperty("Bounds")?.GetValue(rd); }
+                    var ln = lods is Array ar ? ar.Length : -1;
+                    Console.WriteLine($"[sm] {so.Name} type={ty.Name} renderData={(rd == null ? "null" : rd.GetType().Name)} lods={ln} nanite={(nanite != null)} bounds={(bounds != null)}");
                 }
-                catch (Exception ex) { Console.WriteLine($"[sm] {sm.Name} ERR {ex.GetType().Name}"); }
+                catch (Exception ex) { Console.WriteLine($"[sm] {so.Name} ERR {ex.GetType().Name}"); }
             }
-            foreach (var sw in sounds.Take(3))
+            foreach (var so in sounds.Take(3))
             {
-                try { Console.WriteLine($"[sw] {sw.Name} fmt={(sw.CompressedFormatData?.Formats == null ? "null" : sw.CompressedFormatData.Formats.Count.ToString())} raw={(sw.RawData == null ? "null" : "ok")}"); }
-                catch (Exception ex) { Console.WriteLine($"[sw] {sw.Name} ERR {ex.GetType().Name}"); }
+                try
+                {
+                    var ty = so.GetType();
+                    var fmt = ty.GetProperty("CompressedFormatData")?.GetValue(so);
+                    var raw = ty.GetProperty("RawData")?.GetValue(so);
+                    var cnt = -1;
+                    if (fmt != null) { var f2 = fmt.GetType().GetProperty("Formats")?.GetValue(fmt) as System.Collections.ICollection; cnt = f2?.Count ?? -1; }
+                    Console.WriteLine($"[sw] {so.Name} type={ty.Name} fmt={cnt} raw={(raw == null ? "null" : "ok")}");
+                }
+                catch (Exception ex) { Console.WriteLine($"[sw] {so.Name} ERR {ex.GetType().Name}"); }
+            }
+            foreach (var so in meshes.Take(2))
+            {
+                try
+                {
+                    var ty = so.GetType();
+                    var mt = ty.GetProperty("MorphTargets")?.GetValue(so) as System.Collections.ICollection;
+                    Console.WriteLine($"[mm] {so.Name} type={ty.Name} morphTargets={(mt == null ? -1 : mt.Count)}");
+                }
+                catch (Exception ex) { Console.WriteLine($"[mm] {so.Name} ERR {ex.GetType().Name}"); }
             }
         }
         if (wantStatic && statics.Count > 0)
