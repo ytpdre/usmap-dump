@@ -307,6 +307,17 @@ internal static class Program
             return 0;
         }
 
+        // allow "GAME_UE5_1|nousmap" / "GAME_UE5_1|usmap" modifiers
+        var probeNoUsmap = false;
+        if (forcedGame.Contains('|'))
+        {
+            var parts = forcedGame.Split('|');
+            forcedGame = parts[0].Trim();
+            foreach (var mod in parts.Skip(1))
+                if (mod.Trim().Equals("nousmap", StringComparison.OrdinalIgnoreCase)) probeNoUsmap = true;
+        }
+        if (probeNoUsmap) useUsmap = false;
+
         if (!string.IsNullOrEmpty(forcedGame) && Enum.TryParse<EGame>(forcedGame, true, out var fg)) game = fg;
         Console.WriteLine($"[game] {game} usmap={useUsmap}");
 
@@ -314,6 +325,8 @@ internal static class Program
         var assetKeys = provider.Files.Keys.Where(k => k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)
                                                        && k.IndexOf("/Engine/", StringComparison.OrdinalIgnoreCase) < 0).ToList();
         Console.WriteLine($"[files] uasset={assetKeys.Count}");
+        foreach (var mk in provider.Files.Keys.Where(k => k.IndexOf("usmap", StringComparison.OrdinalIgnoreCase) >= 0 || k.IndexOf("Mappings", StringComparison.OrdinalIgnoreCase) >= 0).Take(20))
+            Console.WriteLine("[mapfile] " + mk);
 
         var anims = new List<UObject>();
         var meshes = new List<UObject>();
@@ -387,6 +400,7 @@ internal static class Program
                     var cooked = Extra.Member(sm, "bCooked");
                     var mats = Extra.Member(sm, "StaticMaterials") as System.Collections.ICollection;
                     Console.WriteLine($"[sm] {sm.Name} renderData={(rd == null ? "null" : "ok")} lods={(lods == null ? -1 : lods.Length)} nanite={(nan != null)} bCooked={cooked} staticMats={(mats == null ? -1 : mats.Count)}");
+                    if (sm == statics[0]) { DumpTags(sm, "sm"); Console.WriteLine("[sm] props: " + string.Join(",", sm.GetType().GetProperties().Where(x => x.GetIndexParameters().Length == 0).Select(x => { try { var v = x.GetValue(sm); return x.Name + "=" + (v == null ? "null" : (v is System.Array a ? a.Length.ToString() : v.ToString())); } catch { return x.Name + "=ERR"; } }))); }
                 }
                 catch (Exception ex) { Console.WriteLine($"[sm] {sm.Name} ERR {ex.GetType().Name}"); }
             }
