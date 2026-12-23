@@ -1,0 +1,65 @@
+name: tg-static2
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: mode
+        default: probe
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache game
+        id: gc
+        uses: actions/cache@v4
+        with:
+          path: D:\g
+          key: emilia-game-ascii-b12645272-v1
+      - name: Prepare
+        if: steps.gc.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg | Select-Object -Last 1
+          python .github/scripts/merge_tg.py D:\tg D:\vol | Select-Object -Last 1
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-phttps://t.me/HYCF001" -oD:\x D:\vol\EMI.7z | Select-Object -Last 1
+          Remove-Item D:\vol\EMI.7z,D:\tg -Recurse -Force -ErrorAction SilentlyContinue
+          $g = Get-ChildItem D:\x -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          $game = Split-Path (Split-Path (Split-Path $g.DirectoryName))
+          Move-Item -LiteralPath $game -Destination D:\g
+          Remove-Item D:\x -Recurse -Force -ErrorAction SilentlyContinue
+          exit 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build tools/EmiExport -c Release -v q --nologo 2>&1 | Select-Object -Last 15
+      - name: Probe
+        shell: pwsh
+        run: |
+          Get-ChildItem Mappings | Select-Object Name,Length | Format-Table | Out-String | Write-Host
+          dotnet run --project tools/EmiExport -c Release --no-build -- "D:\g\EmiliasPLAYROOM\Content\Paks" "Mappings\EmiliaPLAYROOM-5.1.0.usmap" "D:\out" "probe" 0 "" "GAME_UE5_1" 2>&1 | Select-Object -Last 40
+      - name: Static
+        if: ${{ github.event.inputs.mode == 'static' }}
+        shell: pwsh
+        run: |
+          dotnet run --project tools/EmiExport -c Release --no-build -- "D:\g\EmiliasPLAYROOM\Content\Paks" "Mappings\EmiliaPLAYROOM-5.1.0.usmap" "D:\out" "static" 0 "" "GAME_UE5_1" 2>&1 | Select-Object -Last 30
+          Get-ChildItem D:\out -Recurse | Select-Object Name,Length | Format-Table | Out-String | Write-Host
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-static2
+          path: D:\out\**
+          if-no-files-found: warn
+          retention-days: 14
