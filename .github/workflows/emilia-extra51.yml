@@ -16,6 +16,9 @@ on:
       tag:
         required: false
         default: "emilia-paks-20261222"
+      usmap:
+        required: false
+        default: "Mappings/EmiliaPLAYROOM-5.1.0.usmap"
 
 permissions:
   contents: write
@@ -71,11 +74,12 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p out
+          U="${{ inputs.usmap }}"
           {
             echo "=== usmap info ==="
-            ls -l Mappings/EmiliaPLAYROOM-5.1.0.usmap
+            ls -l "$U"
             dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
-              input/paks Mappings/EmiliaPLAYROOM-5.1.0.usmap out \
+              input/paks "$U" out \
               "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "GAME_UE5_1"
             echo "=== out tree ==="
             find out -type f | head -200
