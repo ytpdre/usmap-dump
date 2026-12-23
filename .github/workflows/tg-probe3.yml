@@ -1,0 +1,72 @@
+name: tg-probe3
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "note"
+        required: false
+        default: "probe3"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch archive parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /opt/tg
+          python3 .github/scripts/fetch_tg.py /opt/tg 2>&1 | tail -4
+          ls -l /opt/tg
+
+      - name: Merge into single 7z
+        run: |
+          set -euo pipefail
+          cd /opt/tg
+          mkdir -p vol
+          for f in CV.001 CV.002; do tar -xzf "$f.tgz" -C vol; done
+          cp "CV.003.tgz" vol/third.bin
+          ls -l vol
+          i=0
+          for g in vol/*_全CV.00*; do
+            i=$((i+1)); mv -- "$g" "vol/emi.00$i"
+          done
+          mv vol/third.bin vol/emi.003
+          ls -l vol
+          rm -f CV.001.tgz CV.002.tgz CV.003.tgz
+          cat vol/emi.001 vol/emi.002 vol/emi.003 > /opt/tg/EMI.7z
+          rm -rf vol
+          ls -l /opt/tg
+          head -c 6 /opt/tg/EMI.7z | od -An -tx1
+          df -h /opt
+
+      - name: List 7z
+        run: |
+          set +e
+          sudo apt-get update -qq >/dev/null 2>&1
+          sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+          7z l /opt/tg/EMI.7z 2>&1 | head -80
+          echo "==== top-level dirs"
+          7z l /opt/tg/EMI.7z 2>&1 | awk '{print $NF}' | grep -E '^[^ ]+/' | cut -d/ -f1-2 | sort -u | head -40
+
+      - name: Extract
+        run: |
+          set +e
+          7z x -y -o/opt/tg/game /opt/tg/EMI.7z > /opt/tg/x.log 2>&1
+          echo "exit=$?"; tail -12 /opt/tg/x.log
+          df -h /opt
+          echo "==== dirs (maxdepth 3)"
+          find /opt/tg/game -maxdepth 3 -type d | head -50
+          echo "==== exe"
+          find /opt/tg/game -iname "*.exe" -printf "%s %p\n" 2>/dev/null | sort -rn | head -30
+          echo "==== big files top20"
+          find /opt/tg/game -type f -printf "%s %p\n" 2>/dev/null | sort -rn | head -20
+          echo "==== total"
+          du -sh /opt/tg/game
+          du -sh /opt/tg/game/* 2>/dev/null | head -20
