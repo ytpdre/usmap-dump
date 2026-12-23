@@ -1,0 +1,71 @@
+name: tg-pass3
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "note"
+        required: false
+        default: "pass3"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch archive parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /opt/tg
+          python3 .github/scripts/fetch_tg.py /opt/tg 2>&1 | tail -3
+
+      - name: Merge into single 7z
+        run: |
+          set -euo pipefail
+          cd /opt/tg
+          mkdir -p vol1 vol2 vol
+          tar -xzf CV.001.tgz -C vol1
+          tar -xzf CV.002.tgz -C vol2
+          mv vol1/* vol/emi.001
+          mv vol2/* vol/emi.002
+          cp CV.003.tgz vol/emi.003
+          rm -f CV.001.tgz CV.002.tgz CV.003.tgz
+          cat vol/emi.001 vol/emi.002 vol/emi.003 > /opt/tg/EMI.7z
+          rm -rf vol vol1 vol2
+          ls -l /opt/tg/EMI.7z
+
+      - name: Encryption flags
+        run: |
+          set +e
+          export LANG=C.UTF-8 LC_ALL=C.UTF-8
+          sudo apt-get update -qq >/dev/null 2>&1
+          sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+          7z l -slt /opt/tg/EMI.7z > /opt/tg/list.txt 2>&1
+          grep -i '^Encrypted' /opt/tg/list.txt | sort | uniq -c
+          echo "---- method lines"
+          grep -iE '^(Method|Solid|Blocks|Headers Size)' /opt/tg/list.txt | head
+          echo "---- smallest entries"
+          grep -E '^(Path|Size) = ' /opt/tg/list.txt | paste - - | sed 's/Path = //;s/Size = //' | sort -n -k1 | head -12
+
+      - name: Try passwords
+        run: |
+          set +e
+          export LANG=C.UTF-8 LC_ALL=C.UTF-8
+          TARGET=$(grep -E '^Path = .*EmiliasPLAYROOM\.exe' /opt/tg/list.txt | head -1 | sed 's/^Path = //')
+          echo "TARGET=[$TARGET]"
+          mkdir -p /opt/out
+          for p in "migames.org" "miami123" "2854634039" "6955" "hycf001" "Hy3001" "www.hycf001.com" "hycf" ; do
+            rm -rf /opt/out/*
+            echo "===== try [$p]"
+            s=$(date +%s)
+            7z x -y -scsUTF-8 "-p$p" -o/opt/out "$TARGET" 2>&1 | tail -7
+            e=$(date +%s)
+            n=$(find /opt/out -type f -size +0c | wc -l)
+            echo "  good=$n elapsed=$((e-s))s"
+            if [ "$n" -gt 0 ]; then echo "PASSWORD_OK=[$p]"; find /opt/out -type f -printf "%s %p\n"; break; fi
+          done
