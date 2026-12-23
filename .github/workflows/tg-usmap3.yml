@@ -1,0 +1,147 @@
+name: tg-usmap3
+on:
+  workflow_dispatch:
+    inputs:
+      sleep:
+        description: "sleep before dump"
+        required: false
+        default: "60"
+permissions:
+  contents: write
+
+jobs:
+  dump:
+    runs-on: windows-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch and merge
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg | Select-Object -Last 1
+          python .github/scripts/merge_tg.py D:\tg D:\vol | Select-Object -Last 1
+
+      - name: Extract game
+        shell: pwsh
+        run: |
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-phttps://t.me/HYCF001" -oD:\game D:\vol\EMI.7z | Select-Object -Last 4
+          Remove-Item D:\vol\EMI.7z -Force
+          $ship = Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          Write-Host "SHIP=$($ship.FullName)"
+          Get-ChildItem $ship.DirectoryName | Select-Object Name,Length | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+
+      - name: Prereq install
+        shell: pwsh
+        run: |
+          Get-ChildItem C:\Windows\System32\msvcp140.dll,C:\Windows\System32\vcruntime140.dll,C:\Windows\System32\vcruntime140_1.dll -ErrorAction SilentlyContinue | Select-Object Name,Length | Write-Host
+          $pre = Get-ChildItem D:\game -Recurse -Filter UEPrereqSetup_x64.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($pre) { Write-Host "prereq: $($pre.FullName)"; Start-Process -FilePath $pre.FullName -ArgumentList '/quiet','/norestart' -Wait -ErrorAction SilentlyContinue }
+          curl.exe -sSL -o D:\vc.exe https://aka.ms/vs/17/release/vc_redist.x64.exe
+          Start-Process -FilePath D:\vc.exe -ArgumentList '/install','/quiet','/norestart' -Wait
+          Write-Host "vc exit=$LASTEXITCODE"
+          Get-ChildItem C:\Windows\System32\msvcp140.dll,C:\Windows\System32\vcruntime140.dll -ErrorAction SilentlyContinue | Select-Object Name,Length | Write-Host
+
+      - name: Dependents
+        shell: pwsh
+        run: |
+          $vs = & "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Write-Host "VS=$vs"
+          $db = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          Write-Host "DUMPBIN=$($db.FullName)"
+          $ship = Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          if ($db) {
+            $env:PATH = "$($db.DirectoryName);$env:PATH"
+            & $db.FullName /nologo /dependents $ship.FullName 2>&1 | Write-Host
+          }
+
+      - name: Launch and inject
+        shell: pwsh
+        run: |
+          $ship = Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          $root = $ship.DirectoryName
+          New-Item -ItemType Directory -Force -Path D:\Dumper-7,D:\dp | Out-Null
+          curl.exe -sSL -o D:\dp\Dumper-7.dll https://github.com/Encryqed/Dumper-7/releases/download/v7.1.0/Dumper-7.dll
+          @"
+          [Settings]
+          SleepTimeout=${{ github.event.inputs.sleep }}
+          SDKGenerationPath=D:\Dumper-7
+          LogFilePath=D:\Dumper-7\dump.log
+          ShouldAutoUnload=1
+          ExecuteSDKTestScript=0
+          "@ | Out-File -Encoding ascii D:\dp\Dumper-7.ini
+
+          $variants = @(
+            @{n='V1'; a=@('-windowed','-ResX=640','-ResY=480','-nosound','-nullrhi','-NOSPLASH')},
+            @{n='V2'; a=@('..\..\..\EmiliasPLAYROOM\EmiliasPLAYROOM.uproject','-windowed','-ResX=640','-ResY=480','-nosound','-nullrhi')},
+            @{n='V3'; a=@('-windowed','-ResX=640','-ResY=480','-nosound','-nullrhi','-log','-abslog=D:\game\ue.log')}
+          )
+          $shipPid = 0
+          foreach ($v in $variants) {
+            Write-Host "==== try $($v.n)"
+            $out = "D:\ship_$($v.n).out"; $err = "D:\ship_$($v.n).err"
+            $p = Start-Process -FilePath $ship.FullName -ArgumentList $v.a -WorkingDirectory $root -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            for ($i = 0; $i -lt 10; $i++) {
+              Start-Sleep -Seconds 6
+              if ($p.HasExited) { Write-Host "$($v.n) exit=$($p.ExitCode) hex=$('{0:X8}' -f $p.ExitCode)"; break }
+              $ws = [int]($p.WorkingSet64/1MB)
+              Write-Host "$($v.n)-$i alive ${ws}MB"
+              if ($ws -gt 200) { $shipPid = $p.Id; break }
+            }
+            if ($shipPid -gt 0) { Write-Host "SHIPPING ALIVE pid=$shipPid"; break }
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $err) { Get-Content $err -Tail 10 | Write-Host }
+            if (Test-Path $out) { Get-Content $out -Tail 10 | Write-Host }
+          }
+          if ($shipPid -eq 0) { Write-Host "ALL VARIANTS FAILED"; Get-ChildItem D:\game -Recurse -Filter *.log -ErrorAction SilentlyContinue | Select-Object FullName,Length | Write-Host; exit 0 }
+
+          $code = @'
+          using System; using System.Runtime.InteropServices;
+          public class Inj {
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(int a, bool b, int pid);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr VirtualAllocEx(IntPtr h, IntPtr addr, IntPtr size, int t, int p);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern bool WriteProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr n, out IntPtr w);
+            [DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string n);
+            [DllImport("kernel32.dll", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
+            [DllImport("kernel32.dll")] public static extern IntPtr CreateRemoteThread(IntPtr h, IntPtr a, IntPtr s, IntPtr start, IntPtr p, int f, IntPtr tid);
+            public static int Go(int pid, string dll){
+              IntPtr h = OpenProcess(0x1F0FFF, false, pid);
+              if (h == IntPtr.Zero) return -1;
+              byte[] b = System.Text.Encoding.Unicode.GetBytes(dll + "\0");
+              IntPtr mem = VirtualAllocEx(h, IntPtr.Zero, (IntPtr)b.Length, 0x3000, 0x04);
+              if (mem == IntPtr.Zero) return -2;
+              IntPtr w; WriteProcessMemory(h, mem, b, (IntPtr)b.Length, out w);
+              IntPtr la = GetProcAddress(GetModuleHandle("kernel32.dll"), "LoadLibraryW");
+              IntPtr th = CreateRemoteThread(h, IntPtr.Zero, IntPtr.Zero, la, mem, 0, IntPtr.Zero);
+              if (th == IntPtr.Zero) return -3;
+              return 0;
+            }
+          }
+          '@
+          Add-Type -TypeDefinition $code -Language CSharp
+          Write-Host "inject rc=$([Inj]::Go($shipPid, 'D:\dp\Dumper-7.dll'))"
+          for ($i = 0; $i -lt 70; $i++) {
+            Start-Sleep -Seconds 6
+            if (Test-Path D:\Dumper-7\dump.log) { Write-Host "[$i] $(Get-Content D:\Dumper-7\dump.log -Tail 1)" }
+            if (Get-ChildItem D:\Dumper-7 -Recurse -Filter *.usmap -ErrorAction SilentlyContinue) { Write-Host "USMAP OK"; break }
+          }
+          Get-ChildItem D:\Dumper-7 -Recurse | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
+          if (Test-Path D:\Dumper-7\dump.log) { Get-Content D:\Dumper-7\dump.log -Tail 60 | Write-Host }
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-usmap3
+          path: |
+            D:/Dumper-7/**
+            D:/ship_*.out
+            D:/ship_*.err
+            D:/game/ue.log
+            D:/game/**/Saved/Logs/*.log
+          if-no-files-found: warn
+          retention-days: 7
