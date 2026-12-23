@@ -1,0 +1,102 @@
+name: tg-usmap10
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg | Select-Object -Last 1
+          python .github/scripts/merge_tg.py D:\tg D:\vol | Select-Object -Last 1
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-phttps://t.me/HYCF001" -oD:\game D:\vol\EMI.7z | Select-Object -Last 2
+          Remove-Item D:\vol\EMI.7z -Force
+          $pre = Get-ChildItem D:\game -Recurse -Filter UEPrereqSetup_x64.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($pre) { Start-Process -FilePath $pre.FullName -ArgumentList '/quiet','/norestart' -Wait -ErrorAction SilentlyContinue }
+          curl.exe -sSL -o D:\vc.exe https://aka.ms/vs/17/release/vc_redist.x64.exe
+          Start-Process -FilePath D:\vc.exe -ArgumentList '/install','/quiet','/norestart' -Wait
+      - name: Inspect
+        shell: pwsh
+        run: |
+          $ship = Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          $bin = $ship.DirectoryName
+          $root = Split-Path (Split-Path (Split-Path $bin))
+          Write-Host "ROOT=$root"
+          Write-Host "--- bin files"
+          Get-ChildItem $bin | Select-Object Name,Length | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          Write-Host "--- paks"
+          Get-ChildItem (Join-Path $root 'EmiliasPLAYROOM\Content\Paks') -ErrorAction SilentlyContinue | Select-Object Name,Length | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          Write-Host "--- extras"
+          Get-ChildItem (Join-Path $root 'Engine\Extras') -Recurse -ErrorAction SilentlyContinue | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 250 | Write-Host
+          $mf = Get-ChildItem $root -Filter 'Manifest_UFSFiles_Win64.txt' | Select-Object -First 1
+          $lines = Get-Content $mf.FullName
+          Write-Host "--- manifest total=$($lines.Count)"
+          $lines | Select-Object -First 25 | Write-Host
+          Write-Host "--- manifest engine content count=$(($lines | Where-Object { $_ -match 'Engine/Content' }).Count)"
+          Write-Host "--- manifest project config count=$(($lines | Where-Object { $_ -match 'EmiliasPLAYROOM/Config' }).Count)"
+          Write-Host "--- manifest paks:"; $lines | Where-Object { $_ -match '\.(pak|ucas|utoc)$' } | Select-Object -First 12 | Write-Host
+          Write-Host "--- manifest sample mid:"; $lines | Select-Object -Skip 5000 -First 10 | Write-Host
+
+      - name: Launch variants
+        shell: pwsh
+        run: |
+          $ship = Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          $bin = $ship.DirectoryName
+          $root = Split-Path (Split-Path (Split-Path $bin))
+          $projDir = Join-Path $root 'EmiliasPLAYROOM'
+          New-Item -ItemType Directory -Force -Path (Join-Path $projDir 'Saved\Logs') | Out-Null
+          $proj = Join-Path $projDir 'EmiliasPLAYROOM.uproject'
+          '{"FileVersion":3,"EngineAssociation":"5.1","Category":"","Description":""}' | Out-File -Encoding ascii $proj
+
+          function Show-Logs {
+            Get-ChildItem (Join-Path $projDir 'Saved\Logs') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "=== $($_.Name) $($_.Length)"; Get-Content $_.FullName -Tail 60 | Write-Host }
+            Get-ChildItem D:\ -Filter 'v*.log' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "=== $($_.Name) $($_.Length)"; Get-Content $_.FullName -Tail 60 | Write-Host }
+          }
+
+          Write-Host "######## V1 abslog only"
+          $p = Start-Process -FilePath $ship.FullName -ArgumentList @($proj,'-unattended','-nosound','-nosplash','-nullrhi','-log','-abslog=D:\v1.log') -WorkingDirectory $bin -PassThru
+          for ($i=0; $i -lt 8; $i++) { Start-Sleep -Seconds 10; if ($p.HasExited) { Write-Host "[$i] EXITED $('{0:X8}' -f $p.ExitCode)"; break }; $p.Refresh(); Write-Host "[$i] ws=$([int]($p.WorkingSet64/1MB))MB cpu=$([math]::Round($p.TotalProcessorTime.TotalSeconds,1))s" }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+          Show-Logs
+
+          Write-Host "######## V2 no uproject, abslog"
+          $p2 = Start-Process -FilePath $ship.FullName -ArgumentList @('-unattended','-nosound','-nosplash','-nullrhi','-abslog=D:\v2.log') -WorkingDirectory $bin -PassThru
+          for ($i=0; $i -lt 8; $i++) { Start-Sleep -Seconds 10; if ($p2.HasExited) { Write-Host "[$i] EXITED $('{0:X8}' -f $p2.ExitCode)"; break }; $p2.Refresh(); Write-Host "[$i] ws=$([int]($p2.WorkingSet64/1MB))MB cpu=$([math]::Round($p2.TotalProcessorTime.TotalSeconds,1))s" }
+          if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue }
+          Show-Logs
+
+          Write-Host "######## V3 bootstrap wait 150s"
+          $boot = Get-ChildItem $root -Filter 'EmiliasPLAYROOM.exe' | Select-Object -First 1
+          $p3 = Start-Process -FilePath $boot.FullName -ArgumentList @('-unattended','-nosound','-nullrhi') -WorkingDirectory $root -PassThru
+          for ($i=0; $i -lt 15; $i++) {
+            Start-Sleep -Seconds 10
+            $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p3.Id)" -ErrorAction SilentlyContinue
+            foreach ($k in $kids) { $kp = Get-Process -Id $k.ProcessId -ErrorAction SilentlyContinue; if ($kp) { Write-Host "[$i] kid $($k.Name) ws=$([int]($kp.WorkingSet64/1MB))MB cpu=$([math]::Round($kp.TotalProcessorTime.TotalSeconds,1))s" } }
+            if (-not $kids) { Write-Host "[$i] no kid, boot ws=$([int]($p3.WorkingSet64/1MB))MB" }
+          }
+          Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p3.Id)" -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Stop-Process -Id $p3.Id -Force -ErrorAction SilentlyContinue
+          Show-Logs
+          Write-Host "######## eventlog"
+          Get-WinEvent -LogName Application -MaxEvents 8 -ErrorAction SilentlyContinue | ForEach-Object { $m = $_.Message; if ($m -and $m.Length -gt 300) { $m = $m.Substring(0,300) }; Write-Host "$($_.TimeCreated) [$($_.LevelDisplayName)] $($_.ProviderName): $m" }
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-inspect
+          path: |
+            D:/v*.log
+            D:/game/**/Saved/Logs/*.log
+            D:/game/**/Manifest_UFSFiles_Win64.txt
+          if-no-files-found: warn
+          retention-days: 7
