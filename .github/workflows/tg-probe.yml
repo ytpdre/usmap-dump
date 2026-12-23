@@ -1,0 +1,66 @@
+name: tg-probe
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "free-form note"
+        required: false
+        default: "probe"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Disk before
+        run: df -h / /opt
+
+      - name: Fetch archive parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /opt/tg
+          python3 .github/scripts/fetch_tg.py /opt/tg 2>&1 | tail -40
+          ls -l /opt/tg
+          df -h /opt
+
+      - name: Inspect tar listings
+        run: |
+          set -uo pipefail
+          cd /opt/tg
+          for f in CV.001 CV.002 CV.003; do
+            echo "########## $f"
+            tar -tzf "$f.tgz" > "$f.list.txt" 2> "$f.list.err" || echo "  [warn] tar exit=$?"
+            echo "  lines=$(wc -l < "$f.list.txt" 2>/dev/null || echo 0)"
+            echo "  err=$(tail -3 "$f.list.err" 2>/dev/null)"
+            echo "  -- first 25"
+            head -25 "$f.list.txt" 2>/dev/null
+            echo "  -- exe entries"
+            grep -iE '\.exe$' "$f.list.txt" 2>/dev/null | head -20
+            echo "  -- Win64 entries (first 10)"
+            grep -iE 'Win64/' "$f.list.txt" 2>/dev/null | head -10
+            echo "  -- top2 dirs"
+            awk -F/ 'NF>1{print $1"/"$2}' "$f.list.txt" 2>/dev/null | sort -u | head -30
+          done
+
+      - name: Try combined 002+003
+        run: |
+          set -uo pipefail
+          cd /opt/tg
+          cat CV.002.tgz CV.003.tgz > CV.002003.tgz
+          ls -l CV.002003.tgz
+          tar -tzf CV.002003.tgz > comb.list.txt 2> comb.err || echo "  [warn] tar exit=$?"
+          echo "lines=$(wc -l < comb.list.txt)"; tail -3 comb.err
+          grep -iE '\.exe$' comb.list.txt | head -20
+          awk -F/ 'NF>1{print $1"/"$2}' comb.list.txt | sort -u | head -30
+          rm -f CV.002003.tgz
+
+      - name: Summary
+        if: always()
+        run: |
+          df -h /opt || true
