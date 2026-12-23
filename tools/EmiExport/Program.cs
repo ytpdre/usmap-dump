@@ -318,24 +318,6 @@ internal static class Program
         }
         if (probeNoUsmap) useUsmap = false;
 
-        if (mode == "smtag")
-        {
-            var smList = provider.LoadAllObjects(pakDir)
-                .OfType<CUE4Parse.UE4.Assets.Exports.StaticMesh.UStaticMesh>()
-                .Where(x => x != null && x.Owner != null && !x.Owner.Name.Contains("/Engine/", StringComparison.OrdinalIgnoreCase))
-                .Take(3).ToList();
-            Console.WriteLine("[smtag] count=" + smList.Count);
-            foreach (var sm in smList)
-            {
-                Console.WriteLine("[smtag] obj=" + sm.Name + " tags=" + (sm.Properties == null ? -1 : sm.Properties.Count));
-                if (sm.Properties != null)
-                    foreach (var t in sm.Properties)
-                        Console.WriteLine("   tag " + t.Name + " type=" + t.Type + " size=" + t.Size + " idx=" + t.ArrayIndex);
-            }
-            Console.WriteLine("[done] mode=smtag");
-            return 0;
-        }
-
         if (mode == "umap")
         {
             var mp = new CUE4Parse.MappingsProvider.Usmap.FileUsmapTypeMappingsProvider(UsmapPath);
