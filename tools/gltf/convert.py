@@ -81,6 +81,19 @@ def do_psk(args):
         ensure_tex(tex_dir)
         d = psklib.parse_psk(src)
         name = os.path.splitext(os.path.basename(src))[0]
+        if not d.get('npoints') or not d.get('faces'):
+            # 仅骨架/无几何的 pskx：不产出空 GLB，改存骨骼定义供动画绑定
+            r0 = rel(src, base)
+            dst0 = os.path.join(outdir, 'skeletons', os.path.splitext(r0)[0] + '.json')
+            os.makedirs(os.path.dirname(dst0), exist_ok=True)
+            b0 = sorted(b['name'] for b in d['bones'])
+            sig0 = hashlib.sha1('\n'.join(b0).encode()).hexdigest()[:12]
+            with open(dst0, 'w', encoding='utf-8') as fh:
+                json.dump(dict(src=r0, bone_sig=sig0, bone_names=b0, bones=d['bones'],
+                               chunks=[c0[0] for c0 in d.get('chunks', [])]), fh, ensure_ascii=False)
+            return dict(ok=True, type='skeleton', src=r0, out=rel(dst0, outdir),
+                        bytes=os.path.getsize(dst0), verts=0, tris=0, bones=len(b0),
+                        bone_sig=sig0, bone_names=b0, sec=round(time.time() - t0, 2))
         resolver = make_resolver() if _TEX else None
         glb, st = psk2gltf.build_glb(d, resolver=resolver, name=name)
         r = rel(src, base)
@@ -162,12 +175,17 @@ def main():
 
     meshes = [r for r in results if r['ok'] and r['type'] == 'mesh']
     anims = [r for r in results if r['ok'] and r['type'] == 'anim']
+    skeletons = [r for r in results if r['ok'] and r['type'] == 'skeleton']
     fails = [r for r in results if not r['ok']]
 
     anim_names = [a_['name'] for a_ in anims]
     for m in meshes:
         ms = set(m['bone_names'])
         m['compatible_anims'] = sorted({a_['name'] for a_ in anims if set(a_['bone_names']) <= ms})
+    for sk in skeletons:
+        ss = set(sk['bone_names'])
+        sk['compatible_anims'] = sorted({a_['name'] for a_ in anims if set(a_['bone_names']) <= ss})
+        sk['compatible_meshes'] = [m['src'] for m in meshes if set(m['bone_names']) <= ss]
     for an in anims:
         an_s = set(an['bone_names'])
         an['compatible_meshes'] = [m['src'] for m in meshes if an_s <= set(m['bone_names'])]
@@ -175,11 +193,11 @@ def main():
     manifest = dict(
         title="Emilia's PLAYROOM",
         generated=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-        counts=dict(meshes=len(meshes), anims=len(anims), fails=len(fails)),
+        counts=dict(meshes=len(meshes), anims=len(anims), skeletons=len(skeletons), fails=len(fails)),
         tex_index=len(_TEX),
         total_bytes=sum(r['bytes'] for r in results if r['ok']),
         texture_binding=matmap.table(),
-        meshes=meshes, anims=anims,
+        meshes=meshes, anims=anims, skeletons=skeletons,
         fails=[dict(src=f.get('src'), error=f.get('error')) for f in fails],
     )
     mp = os.path.join(a.out, 'manifest.json')
@@ -189,7 +207,12 @@ def main():
 
     tex_bound = sum(m.get('tex_mats', 0) for m in meshes)
     tex_total = sum(m.get('mats', 0) for m in meshes)
-    print('meshes=%d anims=%d fails=%d bytes=%d' % (len(meshes), len(anims), len(fails), manifest['total_bytes']))
+    print('meshes=%d anims=%d skeletons=%d fails=%d bytes=%d' % (len(meshes), len(anims), len(skeletons), len(fails), manifest['total_bytes']))
+    for f in fails[:40]:
+        print('[fail] %s | %s' % (f.get('src'), f.get('error')), flush=True)
+    for f in fails[:10]:
+        if f.get('tb'):
+            print('[fail-tb] %s\n%s' % (f.get('src'), f.get('tb')), flush=True)
     print('texture-bound materials: %d/%d (%.0f%%)' % (
         tex_bound, tex_total, 100.0 * tex_bound / max(1, tex_total)))
     print('meshes with compatible anims: %d/%d' % (
