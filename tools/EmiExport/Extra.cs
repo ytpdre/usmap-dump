@@ -37,6 +37,9 @@ internal static class Extra
         }
     }
 
+    public static void ExportSoundsStrong(IEnumerable<UObject> objs, string outDir) => ProbeX.ExportSoundsStrong(objs, outDir);
+    public static void ExportMorphsStrong(List<UObject> meshes, List<UObject> morphObjs, string outDir) => ProbeX.ExportMorphsStrong(meshes, morphObjs, outDir);
+
     private static byte[] FindBytes(object o)
     {
         byte[] best = null;
@@ -55,7 +58,7 @@ internal static class Extra
         return best;
     }
 
-    private static object Member(object o, string name)
+    internal static object? Member(object? o, string name)
     {
         if (o == null) return null;
         try
@@ -288,6 +291,8 @@ internal static class ProbeX
         File.WriteAllText(Path.Combine(dir, "morph_index.tsv"), idx.ToString());
         Console.WriteLine($"[morph] objs={ok + empty + err} withData={ok} empty={empty} err={err}");
     }
+
+    private static object? Member(object? o, string name) => Extra.Member(o, name);
 
     private static float ToF(object? o)
     {
