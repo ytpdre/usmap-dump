@@ -1,0 +1,67 @@
+name: tg-pass8
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "note"
+        required: false
+        default: "pass8"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch archive parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /opt/tg
+          python3 .github/scripts/fetch_tg.py /opt/tg 2>&1 | tail -2
+
+      - name: Merge
+        run: |
+          set -euo pipefail
+          cd /opt/tg
+          mkdir -p vol1 vol2 vol
+          tar -xzf CV.001.tgz -C vol1
+          tar -xzf CV.002.tgz -C vol2
+          mv vol1/* vol/emi.001; mv vol2/* vol/emi.002; cp CV.003.tgz vol/emi.003
+          rm -f CV.001.tgz CV.002.tgz CV.003.tgz
+          cat vol/emi.001 vol/emi.002 vol/emi.003 > /opt/tg/EMI.7z
+          rm -rf vol vol1 vol2
+          ls -l /opt/tg/EMI.7z; df -h /
+
+      - name: Password check with URLs
+        run: |
+          set +e
+          export LANG=C.UTF-8 LC_ALL=C.UTF-8
+          sudo apt-get update -qq >/dev/null 2>&1
+          sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+          OK=""
+          for p in "https://t.me/HYCF001" "https://t.me/Hy3001" "https://t.me/HYCF001/" "https://t.me/Hy3001/" \
+                   "t.me/HYCF001" "t.me/Hy3001" "HYCF001" "Hy3001"; do
+            out=$(7z t -y "-p$p" /opt/tg/EMI.7z 2>&1 | grep -E "Everything is Ok|Wrong password|Data Error" | head -1)
+            echo "PWD[$p] -> ${out:-none}"
+            case "$out" in *"Everything is Ok"*) OK="$p"; break;; esac
+          done
+          echo "PASSWORD_OK=[$OK]"
+          echo "$OK" > /opt/tg/pwd.txt
+
+      - name: Extract full
+        run: |
+          set +e
+          export LANG=C.UTF-8 LC_ALL=C.UTF-8
+          P=$(cat /opt/tg/pwd.txt)
+          [ -z "$P" ] && { echo "NO PASSWORD"; exit 0; }
+          7z x -y "-p$P" -o/opt/tg/game /opt/tg/EMI.7z > /opt/tg/x3.log 2>&1
+          echo "exit=$?"; tail -6 /opt/tg/x3.log
+          du -sh /opt/tg/game 2>/dev/null
+          find /opt/tg/game -maxdepth 3 -type d | head -20
+          echo "==== PC game tree"
+          find /opt/tg/game -ipath "*PC/Game*" -maxdepth 8 -type f -printf "%s %p\n" | sort -rn | head -25
