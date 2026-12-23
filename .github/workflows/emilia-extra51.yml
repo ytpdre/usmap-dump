@@ -19,6 +19,9 @@ on:
       usmap:
         required: false
         default: "Mappings/EmiliaPLAYROOM-5.1.0.usmap"
+      force:
+        required: false
+        default: "1"
 
 permissions:
   contents: write
@@ -75,6 +78,7 @@ jobs:
           set -uo pipefail
           mkdir -p out
           U="${{ inputs.usmap }}"
+          export SM_FORCE_COOKED="${{ inputs.force }}"
           {
             echo "=== usmap info ==="
             ls -l "$U"
