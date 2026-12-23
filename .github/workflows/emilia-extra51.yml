@@ -1,0 +1,113 @@
+name: Emilia Extra Export UE5.1 (StaticMesh / Sound / Morph)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe | extra | static | sound | morph"
+        required: true
+        default: "probe"
+      limit:
+        required: false
+        default: "0"
+      filter:
+        required: false
+        default: ""
+      tag:
+        required: false
+        default: "emilia-paks-20261222"
+
+permissions:
+  contents: write
+
+env:
+  CUE4PARSE_SKIP_NATIVE: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  BASE_URL: https://atomgit.com/aztcd/motion/releases/download
+  UCAS_SHA: 4df75aaa5aec42bae0c4c4522106c75b91bee7a0ae35920521de35bb6eb7c0d3
+
+jobs:
+  extra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Clone CUE4Parse fork
+        run: |
+          set -euo pipefail
+          git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
+      - name: Fetch PC paks
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          mkdir -p input/paks
+          OUT=input/paks/EmiliasPLAYROOM-Windows.ucas
+          : > "$OUT"
+          for i in $(seq -f "%03g" 0 46); do
+            for attempt in 1 2 3; do
+              if curl -fsSL --max-time 900 -o /tmp/part.bin "$BASE_URL/$TAG/ucas.part$i"; then
+                cat /tmp/part.bin >> "$OUT"; break
+              fi
+              echo "retry $i attempt $attempt"; sleep 5
+            done
+            if [ ! -s /tmp/part.bin ]; then echo "MISSING part $i"; exit 1; fi
+            rm -f /tmp/part.bin
+          done
+          for f in EmiliasPLAYROOM-Windows.utoc EmiliasPLAYROOM-Windows.pak global.ucas global.utoc; do
+            curl -fsSL --retry 3 -o "input/paks/$f" "$BASE_URL/$TAG/$f"
+          done
+          SIZE=$(stat -c%s "$OUT"); echo "ucas size=$SIZE"
+          echo "$UCAS_SHA  $OUT" | sha256sum -c -
+          ls -l input/paks
+      - name: Build exporter
+        run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
+      - name: Run export
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          {
+            echo "=== usmap info ==="
+            ls -l Mappings/EmiliaPLAYROOM-5.1.0.usmap
+            dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+              input/paks Mappings/EmiliaPLAYROOM-5.1.0.usmap out \
+              "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "GAME_UE5_1"
+            echo "=== out tree ==="
+            find out -type f | head -200
+            du -sh out/* 2>/dev/null || true
+          } 2>&1 | tee out/run.log | tail -250
+      - name: Probe dump
+        if: always()
+        run: |
+          echo "=== probe.txt ==="
+          cat out/probe.txt 2>/dev/null | head -200 || true
+          echo "=== usmap lines ==="
+          grep -a "\[usmap\]" out/run.log | head -40 || true
+          echo "=== stat lines ==="
+          grep -aE "total=|ok=|fail=|exported=|empty=|withData=" out/run.log | head -40 || true
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="emilia-u51-${{ inputs.mode }}-${{ github.run_number }}"
+          mkdir -p pkg && cp out/run.log pkg/ 2>/dev/null || true
+          find out -type f -name 'probe.txt' -exec cp {} pkg/ \; 2>/dev/null || true
+          if [ -z "$(ls -A pkg)" ]; then echo nothing; exit 0; fi
+          gh release create "$TAG" --title "Emilia UE5.1 ${{ inputs.mode }} #${{ github.run_number }}" --notes "mode=${{ inputs.mode }}" || true
+          gh release upload "$TAG" pkg/* --clobber
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-u51-${{ inputs.mode }}-${{ github.run_number }}
+          path: |
+            out/run.log
+            out/probe.txt
+          if-no-files-found: warn
+          retention-days: 7
