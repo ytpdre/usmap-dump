@@ -384,7 +384,9 @@ internal static class Program
                     var rd = Extra.Member(sm, "RenderData");
                     var lods = Extra.Member(rd, "LODs") as Array;
                     var nan = Extra.Member(rd, "NaniteResources");
-                    Console.WriteLine($"[sm] {sm.Name} renderData={(rd == null ? "null" : "ok")} lods={(lods == null ? -1 : lods.Length)} nanite={(nan != null)}");
+                    var cooked = Extra.Member(sm, "bCooked");
+                    var mats = Extra.Member(sm, "StaticMaterials") as System.Collections.ICollection;
+                    Console.WriteLine($"[sm] {sm.Name} renderData={(rd == null ? "null" : "ok")} lods={(lods == null ? -1 : lods.Length)} nanite={(nan != null)} bCooked={cooked} staticMats={(mats == null ? -1 : mats.Count)}");
                 }
                 catch (Exception ex) { Console.WriteLine($"[sm] {sm.Name} ERR {ex.GetType().Name}"); }
             }
@@ -396,7 +398,12 @@ internal static class Program
                     var fmts = Extra.Member(cfd, "Formats") as System.Collections.ICollection;
                     var raw = Extra.Member(swObj, "RawData");
                     var rdc = Extra.Member(swObj, "RenderData");
-                    Console.WriteLine($"[sw] {swObj.Name} fmt={(fmts == null ? "null" : fmts.Count.ToString())} raw={(raw == null ? (rdc == null ? "null" : "render") : "ok")}");
+                    var rpd = Extra.Member(swObj, "RunningPlatformData");
+                    var chs = rpd == null ? null : Extra.Member(rpd, "Chunks") as System.Collections.ICollection;
+                    long cbytes = 0; int cn = 0;
+                    if (chs != null) foreach (var c in chs) { cn++; var bd = Extra.Member(c, "BulkData"); var dd = Extra.Member(bd, "Data") as byte[]; if (dd != null) cbytes += dd.Length; }
+                    var stream = Extra.Member(swObj, "bStreaming");
+                    Console.WriteLine($"[sw] {swObj.Name} fmt={(fmts == null ? "null" : fmts.Count.ToString())} raw={(raw == null ? (rdc == null ? "null" : "render") : "ok")} streaming={stream} chunks={cn} chunkBytes={cbytes}");
                 }
                 catch (Exception ex) { Console.WriteLine($"[sw] {swObj.Name} ERR {ex.GetType().Name}"); }
             }
