@@ -1,0 +1,131 @@
+name: tg-usmap4
+on:
+  workflow_dispatch:
+    inputs:
+      sleep:
+        description: "dumper sleep"
+        required: false
+        default: "60"
+permissions:
+  contents: write
+
+jobs:
+  dump:
+    runs-on: windows-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch and merge
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg | Select-Object -Last 1
+          python .github/scripts/merge_tg.py D:\tg D:\vol | Select-Object -Last 1
+
+      - name: Extract game
+        shell: pwsh
+        run: |
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-phttps://t.me/HYCF001" -oD:\game D:\vol\EMI.7z | Select-Object -Last 3
+          Remove-Item D:\vol\EMI.7z -Force
+
+      - name: VC redist
+        shell: pwsh
+        run: |
+          curl.exe -sSL -o D:\vc.exe https://aka.ms/vs/17/release/vc_redist.x64.exe
+          Start-Process -FilePath D:\vc.exe -ArgumentList '/install','/quiet','/norestart' -Wait
+          Write-Host "vc done"
+
+      - name: Run game and inject
+        shell: pwsh
+        env:
+          DUMP_SLEEP: ${{ github.event.inputs.sleep }}
+        run: |
+          $ship = Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          $bin = $ship.DirectoryName
+          $groot = Split-Path (Split-Path $bin)   # Engine\Binaries -> Engine
+          $groot = Split-Path $groot              # -> Game
+          $up = Join-Path $groot "EmiliasPLAYROOM\EmiliasPLAYROOM.uproject"
+          Write-Host "GAMEROOT=$groot"; Write-Host "UPROJ=$up"; Write-Host "EXISTS=$(Test-Path $up)"
+          Get-ChildItem (Join-Path $groot "EmiliasPLAYROOM") | Select-Object Name,Length | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+
+          New-Item -ItemType Directory -Force -Path D:\Dumper-7,D:\dp | Out-Null
+          curl.exe -sSL -o D:\dp\Dumper-7.dll https://github.com/Encryqed/Dumper-7/releases/download/v7.1.0/Dumper-7.dll
+          @"
+          [Settings]
+          SleepTimeout=$env:DUMP_SLEEP
+          SDKGenerationPath=D:\Dumper-7
+          LogFilePath=D:\Dumper-7\dump.log
+          ShouldAutoUnload=1
+          ExecuteSDKTestScript=0
+          "@ | Out-File -Encoding ascii D:\dp\Dumper-7.ini
+          Copy-Item D:\dp\Dumper-7.ini (Join-Path $bin "Dumper-7.ini") -Force
+          Copy-Item D:\dp\Dumper-7.ini (Join-Path $groot "Dumper-7.ini") -Force
+
+          $args = @($up,'-windowed','-ResX=640','-ResY=480','-nosound','-nullrhi','-NOSPLASH','-log')
+          Write-Host "ARGS: $($args -join ' ')"
+          $p = Start-Process -FilePath $ship.FullName -ArgumentList $args -WorkingDirectory $groot -PassThru
+          Write-Host "pid=$($p.Id)"
+          $last = 0
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 10
+            if ($p.HasExited) { Write-Host "[$i] exited code=$($p.ExitCode) hex=$('{0:X8}' -f $p.ExitCode)"; break }
+            $mb = [int]($p.WorkingSet64/1MB)
+            Write-Host "[$i] alive ${mb}MB"
+            $last = $mb
+          }
+          if ($p.HasExited) { Write-Host "GAME EXITED - no dump"; exit 0 }
+          Write-Host "final ws=${last}MB threads=$($p.Threads.Count)"
+
+          $code = @'
+          using System; using System.Runtime.InteropServices;
+          public class Inj {
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(int a, bool b, int pid);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr VirtualAllocEx(IntPtr h, IntPtr addr, IntPtr size, int t, int p);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern bool WriteProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr n, out IntPtr w);
+            [DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string n);
+            [DllImport("kernel32.dll", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
+            [DllImport("kernel32.dll")] public static extern IntPtr CreateRemoteThread(IntPtr h, IntPtr a, IntPtr s, IntPtr start, IntPtr p, int f, IntPtr tid);
+            public static int Go(int pid, string dll){
+              IntPtr h = OpenProcess(0x1F0FFF, false, pid);
+              if (h == IntPtr.Zero) return -1;
+              byte[] b = System.Text.Encoding.Unicode.GetBytes(dll + "\0");
+              IntPtr mem = VirtualAllocEx(h, IntPtr.Zero, (IntPtr)b.Length, 0x3000, 0x04);
+              if (mem == IntPtr.Zero) return -2;
+              IntPtr w; WriteProcessMemory(h, mem, b, (IntPtr)b.Length, out w);
+              IntPtr la = GetProcAddress(GetModuleHandle("kernel32.dll"), "LoadLibraryW");
+              IntPtr th = CreateRemoteThread(h, IntPtr.Zero, IntPtr.Zero, la, mem, 0, IntPtr.Zero);
+              if (th == IntPtr.Zero) return -3;
+              return 0;
+            }
+          }
+          '@
+          Add-Type -TypeDefinition $code -Language CSharp
+          Write-Host "inject rc=$([Inj]::Go($p.Id, 'D:\dp\Dumper-7.dll'))"
+          for ($i = 0; $i -lt 150; $i++) {
+            Start-Sleep -Seconds 8
+            $u = Get-ChildItem D:\Dumper-7 -Recurse -Filter *.usmap -ErrorAction SilentlyContinue
+            if ($u) { Write-Host "USMAP OK $($u[0].FullName) $($u[0].Length)"; break }
+            if ($i % 5 -eq 0) {
+              $mb = if ($p.HasExited) { "dead" } else { [int]($p.WorkingSet64/1MB) }
+              $l = if (Test-Path D:\Dumper-7\dump.log) { Get-Content D:\Dumper-7\dump.log -Tail 1 } else { "" }
+              Write-Host "[$i] ws=$mbMB $l"
+            }
+          }
+          Get-ChildItem D:\Dumper-7 -Recurse | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
+          if (Test-Path D:\Dumper-7\dump.log) { Get-Content D:\Dumper-7\dump.log -Tail 80 | Write-Host }
+          Get-ChildItem (Join-Path $groot "EmiliasPLAYROOM\Saved\Logs") -ErrorAction SilentlyContinue | Select-Object Name,Length | Write-Host
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-usmap4
+          path: |
+            D:/Dumper-7/**
+            D:/game/**/Saved/Logs/*.log
+          if-no-files-found: warn
+          retention-days: 7
