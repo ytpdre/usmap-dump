@@ -322,7 +322,7 @@ internal static class Program
         {
             var mp = new CUE4Parse.MappingsProvider.Usmap.FileUsmapTypeMappingsProvider(UsmapPath);
             object dictObj = null;
-            foreach (var p in mp.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            foreach (var p in mp.GetType().GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
             {
                 if (typeof(System.Collections.IDictionary).IsAssignableFrom(p.PropertyType) || p.PropertyType.Name.StartsWith("IReadOnlyDictionary"))
                 { try { dictObj = p.GetValue(mp); Console.WriteLine("[umap] dict-prop=" + p.Name); } catch { } }
