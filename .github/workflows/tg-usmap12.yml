@@ -58,14 +58,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path D:\dumps,D:\Dumper-7 | Out-Null
           curl.exe -sSL -o D:\dp.dll "https://github.com/Encryqed/Dumper-7/releases/download/$env:VER/Dumper-7.dll"
           Write-Host "dll=$((Get-Item D:\dp.dll).Length)"
-          $ini = @"
-[Settings]
-SleepTimeout=$env:DUMP_SLEEP
-SDKGenerationPath=D:\Dumper-7
-LogFilePath=D:\Dumper-7\dump.log
-ShouldAutoUnload=0
-ExecuteSDKTestScript=0
-"@
+          $nl = [char]10
+          $ini = "[Settings]" + $nl + "SleepTimeout=$env:DUMP_SLEEP" + $nl + "SDKGenerationPath=D:\Dumper-7" + $nl + "LogFilePath=D:\Dumper-7\dump.log" + $nl + "ShouldAutoUnload=0" + $nl + "ExecuteSDKTestScript=0"
           foreach ($d in @('D:\','C:\Dumper-7\',$bin,'D:\Dumper-7\')) { New-Item -ItemType Directory -Force -Path $d | Out-Null; $ini | Out-File -Encoding ascii (Join-Path $d 'Dumper-7.ini') }
           Get-ChildItem D:\Dumper-7.ini,$bin\Dumper-7.ini | Select-Object FullName,Length | Format-Table | Out-String -Width 200 | Write-Host
 
@@ -109,7 +103,8 @@ ExecuteSDKTestScript=0
           Write-Host "INJECT $([Inj4]::Go($child.ProcessId,'D:\dp.dll'))"
           Start-Sleep -Seconds 6
           $alive = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
-          Write-Host "after6s alive=$([bool]$alive) ws=$(if($alive){[int]($alive.WorkingSet64/1MB)}else{'dead'})"
+          function IfAlive($p){ if ($p) { return [int]($p.WorkingSet64/1MB) } else { return 'dead' } }
+          Write-Host "after6s alive=$([bool]$alive) ws=(IfAlive $alive)"
           if (-not $alive) {
             Write-Host "##### crash events"
             Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$t0.AddMinutes(-3)} -ErrorAction SilentlyContinue |
@@ -129,7 +124,7 @@ ExecuteSDKTestScript=0
             if ($u) { Write-Host "USMAP OK $($u[0].FullName) $($u[0].Length)"; break }
             if ($i % 4 -eq 0) {
               $tt = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
-              Write-Host "[$i] ws=$(if($tt){[int]($tt.WorkingSet64/1MB)}else{'dead'}) files=$((Get-ChildItem D:\Dumper-7 -Recurse -File -ErrorAction SilentlyContinue).Count)"
+              Write-Host "[$i] ws=(IfAlive $tt) files=$((Get-ChildItem D:\Dumper-7 -Recurse -File -ErrorAction SilentlyContinue).Count)"
             }
           }
           Get-ChildItem D:\Dumper-7 -Recurse -ErrorAction SilentlyContinue | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
