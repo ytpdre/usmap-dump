@@ -224,11 +224,33 @@ internal static class ProbeX
                     var rd = BulkBytes(Member(o, "RawData"));
                     if (rd != null && rd.Length > 0) { data = rd; fmt = "pcm"; }
                 }
+                if (data == null)
+                {
+                    var rpd = Member(o, "RunningPlatformData");
+                    var chunks = rpd == null ? null : Member(rpd, "Chunks") as IEnumerable;
+                    if (chunks != null)
+                    {
+                        var ms = new MemoryStream();
+                        int used = 0;
+                        foreach (var ch in chunks)
+                        {
+                            var bb = BulkBytes(Member(ch, "BulkData"));
+                            if (bb != null && bb.Length > 0) { ms.Write(bb, 0, bb.Length); used++; }
+                        }
+                        if (ms.Length > 0) { data = ms.ToArray(); fmt = "streamed" + used; }
+                    }
+                }
                 string fname = "";
                 if (data != null && data.Length > 0)
                 {
                     var safe = string.Concat((o.Name ?? "sound").Split(Path.GetInvalidFileNameChars()));
                     var ext = fmt.ToLowerInvariant() switch { "opus" => "opus", "ogg" => "ogg", "vorbis" => "ogg", "adpcm" => "wav", "pcm" => "pcm", "binkaudio" => "binka", _ => "bin" };
+                    if (fmt.StartsWith("streamed") && data.Length > 12)
+                    {
+                        if (data[0] == (byte)'O' && data[1] == (byte)'g' && data[2] == (byte)'g') ext = "ogg";
+                        else if (data[0] == (byte)'R' && data[1] == (byte)'I' && data[2] == (byte)'F' && data[3] == (byte)'F') ext = "wav";
+                        else ext = "bin";
+                    }
                     fname = safe + "." + ext;
                     File.WriteAllBytes(Path.Combine(dir, fname), data);
                     ok++;
