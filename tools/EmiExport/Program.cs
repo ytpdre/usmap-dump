@@ -320,27 +320,26 @@ internal static class Program
 
         if (mode == "umap")
         {
-            var prov = Make(EGame.GAME_UE5_1, true);
-            var tp = prov.Mappings;
-            Console.WriteLine("[umap] provider=" + (tp == null ? "null" : tp.GetType().FullName));
-            var typesProp = tp?.GetType().GetProperty("Types");
-            var types = typesProp?.GetValue(tp) as System.Collections.IDictionary;
-            Console.WriteLine("[umap] structs=" + (types == null ? -1 : types.Count));
-            if (types != null)
+            var mp = new CUE4Parse.MappingsProvider.Usmap.FileUsmapTypeMappingsProvider(UsmapPath);
+            object dictObj = null;
+            foreach (var p in mp.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
-                var keys = types.Keys.Cast<object>().Select(o => o.ToString()).OrderBy(s => s).ToList();
-                Console.WriteLine("[umap] names-sample=" + string.Join(",", keys.Take(40)));
-                foreach (var q in new[] { "FStaticMaterial", "FStaticMeshRenderData", "FStaticMeshLODResources", "FMorphTargetLODModel", "FMorphTargetDelta", "FStaticMeshVertexBuffers", "FPositionVertexBuffer", "FStaticMeshSection" })
-                    Console.WriteLine($"[umap] has({q})={keys.Contains(q)}");
-                var sm = keys.FirstOrDefault(k => k.EndsWith("StaticMesh") );
-                foreach (var n in keys.Where(k => k.IndexOf("StaticMesh", StringComparison.OrdinalIgnoreCase) >= 0))
-                    Console.WriteLine("[umap] sm-struct " + n);
-                foreach (var n in keys.Where(k => k.IndexOf("Morph", StringComparison.OrdinalIgnoreCase) >= 0))
-                    Console.WriteLine("[umap] morph-struct " + n);
-                File.WriteAllLines(Path.Combine(outDir, "usmap_structs.txt"), keys);
+                if (typeof(System.Collections.IDictionary).IsAssignableFrom(p.PropertyType) || p.PropertyType.Name.StartsWith("IReadOnlyDictionary"))
+                { try { dictObj = p.GetValue(mp); Console.WriteLine("[umap] dict-prop=" + p.Name); } catch { } }
+                if (dictObj is System.Collections.IDictionary) break;
             }
-            consoleLogDump(types);
-            prov.Dispose();
+            var dict = dictObj as System.Collections.IDictionary;
+            Console.WriteLine("[umap] provider=" + mp.GetType().FullName + " count=" + (dict == null ? -1 : dict.Count));
+            if (dict != null)
+            {
+                var keys = dict.Keys.Cast<object>().Select(o => o.ToString()).OrderBy(x => x).ToList();
+                File.WriteAllLines(Path.Combine(outDir, "usmap_structs.txt"), keys);
+                Console.WriteLine("[umap] sample=" + string.Join(",", keys.Take(30)));
+                foreach (var q in new[] { "FStaticMaterial", "FStaticMeshRenderData", "FStaticMeshLODResources", "FMorphTargetLODModel", "FMorphTargetDelta", "FStaticMeshVertexBuffers", "FPositionVertexBuffer", "FStaticMeshSection", "FStaticMeshComponentLODInfo" })
+                    Console.WriteLine($"[umap] has({q})={keys.Contains(q)}");
+                foreach (var n in keys.Where(k => k.IndexOf("StaticMesh", StringComparison.OrdinalIgnoreCase) >= 0 || k.IndexOf("Morph", StringComparison.OrdinalIgnoreCase) >= 0))
+                    Console.WriteLine("[umap] hit " + n);
+            }
             Console.WriteLine("[done] mode=umap");
             return 0;
         }
