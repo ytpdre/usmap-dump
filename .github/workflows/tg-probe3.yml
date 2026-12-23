@@ -29,19 +29,17 @@ jobs:
         run: |
           set -euo pipefail
           cd /opt/tg
-          mkdir -p vol
-          for f in CV.001 CV.002; do tar -xzf "$f.tgz" -C vol; done
-          cp "CV.003.tgz" vol/third.bin
-          ls -l vol
-          i=0
-          for g in vol/*_全CV.00*; do
-            i=$((i+1)); mv -- "$g" "vol/emi.00$i"
-          done
-          mv vol/third.bin vol/emi.003
+          mkdir -p vol1 vol2
+          tar -xzf CV.001.tgz -C vol1
+          tar -xzf CV.002.tgz -C vol2
+          cp CV.003.tgz third.bin
+          mv vol1/* vol/emi.001 2>/dev/null || { mkdir -p vol; mv vol1/* vol/emi.001; }
+          mv vol2/* vol/emi.002
+          mv third.bin vol/emi.003
           ls -l vol
           rm -f CV.001.tgz CV.002.tgz CV.003.tgz
           cat vol/emi.001 vol/emi.002 vol/emi.003 > /opt/tg/EMI.7z
-          rm -rf vol
+          rm -rf vol vol1 vol2
           ls -l /opt/tg
           head -c 6 /opt/tg/EMI.7z | od -An -tx1
           df -h /opt
