@@ -105,6 +105,23 @@ jobs:
           python3 -c "import shutil; shutil.rmtree('ext',ignore_errors=True); shutil.rmtree('outwebp',ignore_errors=True)"
           du -sh out; df -h /
 
+      - name: 诊断转换清单
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          p = 'out/gltf/manifest.json'
+          if not os.path.exists(p):
+              print('[diag] manifest missing')
+              raise SystemExit(0)
+          d = json.load(open(p))
+          print('[diag-counts]', d.get('counts'))
+          for f in d.get('fails', [])[:40]:
+              print('[diag-fail]', f.get('src'), '|', f.get('error'))
+          for s in d.get('skeletons', [])[:15]:
+              print('[diag-skel]', s.get('src'), 'bones=%s' % s.get('bones'), 'anims=%d' % len(s.get('compatible_anims') or []))
+          PY
+
       - name: 校验 GLB 几何
         run: |
           set -euo pipefail
