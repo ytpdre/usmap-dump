@@ -1,0 +1,79 @@
+name: tg-usmap14
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  trace:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache game
+        id: gc
+        uses: actions/cache@v4
+        with:
+          path: D:\game
+          key: emilia-game-b12645272-v1
+      - name: Prepare
+        if: steps.gc.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg | Select-Object -Last 1
+          python .github/scripts/merge_tg.py D:\tg D:\vol | Select-Object -Last 1
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-phttps://t.me/HYCF001" -oD:\game D:\vol\EMI.7z | Select-Object -Last 2
+          Remove-Item D:\vol\EMI.7z,D:\tg -Recurse -Force -ErrorAction SilentlyContinue
+          exit 0
+      - name: Trace
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $root = Split-Path (Split-Path (Split-Path (Get-ChildItem D:\game -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1).DirectoryName))
+          $ship = Get-ChildItem $root -Recurse -Filter UnrealGame-Win64-Shipping.exe | Select-Object -First 1
+          $bin = Split-Path $ship.FullName
+          Write-Host "ROOT=$root"
+          Write-Host "files=$((Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue).Count)"
+          Get-ChildItem (Join-Path $bin 'D3D12') -ErrorAction SilentlyContinue | Select-Object Name,Length | Format-Table | Out-String | Write-Host
+          $projDir = Join-Path $root 'EmiliasPLAYROOM'
+          New-Item -ItemType Directory -Force -Path (Join-Path $projDir 'Saved\Logs') | Out-Null
+          $proj = Join-Path $projDir 'EmiliasPLAYROOM.uproject'
+          '{"FileVersion":3,"EngineAssociation":"5.1","Category":"","Description":""}' | Out-File -Encoding ascii $proj
+
+          function Obs($name, $exe, $argList, $secs) {
+            Write-Host "######## $name"
+            $p = $null
+            try { $p = Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory (Split-Path $exe) -PassThru } catch { Write-Host "start fail $_"; return }
+            for ($i=0; $i -lt $secs; $i += 15) {
+              Start-Sleep -Seconds 15
+              $q = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
+              if (-not $q) { Write-Host "[$i] EXITED hex=$('{0:X8}' -f $p.ExitCode)"; break }
+              $mods = @($q.Modules | ForEach-Object { $_.ModuleName })
+              $newest = ($mods | Select-Object -Last 4) -join ','
+              $win = ''
+              try { $win = $q.MainWindowTitle } catch {}
+              Write-Host "[$i] ws=$([int]($q.WorkingSet64/1MB))MB cpu=$([math]::Round($q.TotalProcessorTime.TotalSeconds,1))s th=$($q.Threads.Count) mods=$($mods.Count) win='$win' last=$newest"
+            }
+            if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "kid $($_.Name)#$($_.ProcessId)"; Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Get-ChildItem (Join-Path $projDir 'Saved\Logs') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "LOG $($_.Name) $($_.Length)"; Get-Content $_.FullName -Tail 30 | Write-Host }
+          }
+
+          Obs 'T1 nullrhi' $ship.FullName @($proj,'-unattended','-nosound','-nosplash','-nullrhi') 105
+          Obs 'T2 d3d11' $ship.FullName @($proj,'-unattended','-nosound','-nosplash','-d3d11','-windowed','-ResX=640','-ResY=480') 105
+          Obs 'T3 bootstrap' (Join-Path $root 'EmiliasPLAYROOM.exe') @('-unattended','-nosound','-nosplash','-nullrhi') 120
+          exit 0
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-trace14
+          path: |
+            D:/game/**/Saved/Logs/*.log
+          if-no-files-found: warn
+          retention-days: 7
