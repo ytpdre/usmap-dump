@@ -1,0 +1,149 @@
+name: tg-usmap
+on:
+  workflow_dispatch:
+    inputs:
+      sleep:
+        description: "sleep before dump (sec)"
+        required: false
+        default: "70"
+permissions:
+  contents: write
+
+jobs:
+  dump:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Disk info
+        shell: pwsh
+        run: Get-PSDrive C | Select-Object Used,Free
+
+      - name: Fetch archive parts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\tg | Out-Null
+          python .github/scripts/fetch_tg.py D:\tg
+          Get-ChildItem D:\tg | Select-Object Name,Length
+
+      - name: Merge parts
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python .github/scripts/merge_tg.py D:\tg D:\vol
+          Get-ChildItem D:\vol | Select-Object Name,Length
+          Get-PSDrive D | Select-Object Used,Free
+
+      - name: Extract game
+        shell: pwsh
+        env:
+          LANG: C.UTF-8
+        run: |
+          $7z = "C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path $7z)) { $7z = "7z" }
+          & $7z x -y "-phttps://t.me/HYCF001" -oD:\game D:\vol\EMI.7z
+          if ($LASTEXITCODE -ne 0) { throw "7z failed $LASTEXITCODE" }
+          Get-ChildItem D:\game -Directory | Select-Object Name
+          Get-PSDrive D | Select-Object Used,Free
+
+      - name: Prepare Dumper-7
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\Dumper-7 | Out-Null
+          New-Item -ItemType Directory -Force -Path D:\dp | Out-Null
+          curl.exe -sSL -o D:\dp\Dumper-7.dll https://github.com/Encryqed/Dumper-7/releases/download/v7.1.0/Dumper-7.dll
+          Get-Item D:\dp\Dumper-7.dll | Select-Object Length
+          $ini = @"
+          [Settings]
+          SleepTimeout=${{ github.event.inputs.sleep }}
+          SDKGenerationPath=D:\Dumper-7
+          LogFilePath=D:\Dumper-7\dump.log
+          ShouldAutoUnload=1
+          ExecuteSDKTestScript=0
+          "@
+          $ini | Out-File -Encoding ascii D:\dp\Dumper-7.ini
+          Get-Content D:\dp\Dumper-7.ini
+
+      - name: Launch game
+        shell: pwsh
+        run: |
+          $g = Get-ChildItem D:\game -Recurse -Filter EmiliasPLAYROOM.exe | Select-Object -First 1
+          Write-Host "EXE: $($g.FullName)"
+          $wd = $g.DirectoryName
+          $args = @("-windowed","-ResX=320","-ResY=240","-nosound","-nullrhi","-NOSPLASH","-LOG=dxlog.txt")
+          Start-Process -FilePath $g.FullName -ArgumentList $args -WorkingDirectory $wd
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep -Seconds 3
+            $p = Get-Process | Where-Object { $_.ProcessName -like "*Shipping*" -or $_.ProcessName -like "*PLAYROOM*" }
+            if ($p) { $p | Select-Object Id,ProcessName,WorkingSet | Format-Table | Out-String | Write-Host }
+            if ($p | Where-Object { $_.ProcessName -like "*Shipping*" }) { break }
+          }
+          Get-Process | Where-Object { $_.ProcessName -like "*Shipping*" -or $_.ProcessName -like "*PLAYROOM*" } | Select-Object Id,ProcessName
+
+      - name: Inject Dumper-7
+        shell: pwsh
+        run: |
+          $code = @'
+          using System; using System.Runtime.InteropServices;
+          public class Inj {
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(int a, bool b, int pid);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr VirtualAllocEx(IntPtr h, IntPtr addr, IntPtr size, int t, int p);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern bool WriteProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr n, out IntPtr w);
+            [DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string n);
+            [DllImport("kernel32.dll", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
+            [DllImport("kernel32.dll")] public static extern IntPtr CreateRemoteThread(IntPtr h, IntPtr a, IntPtr s, IntPtr start, IntPtr p, int f, IntPtr tid);
+            public static int Go(int pid, string dll){
+              IntPtr h = OpenProcess(0x1F0FFF, false, pid);
+              if (h == IntPtr.Zero) return -1;
+              byte[] b = System.Text.Encoding.Unicode.GetBytes(dll + "\0");
+              IntPtr mem = VirtualAllocEx(h, IntPtr.Zero, (IntPtr)b.Length, 0x3000, 0x04);
+              if (mem == IntPtr.Zero) return -2;
+              IntPtr w; WriteProcessMemory(h, mem, b, (IntPtr)b.Length, out w);
+              IntPtr la = GetProcAddress(GetModuleHandle("kernel32.dll"), "LoadLibraryW");
+              IntPtr th = CreateRemoteThread(h, IntPtr.Zero, IntPtr.Zero, la, mem, 0, IntPtr.Zero);
+              if (th == IntPtr.Zero) return -3;
+              return 0;
+            }
+          }
+          '@
+          Add-Type -TypeDefinition $code -Language CSharp
+          $targets = Get-Process | Where-Object { $_.ProcessName -eq "UnrealGame-Win64-Shipping" }
+          if (-not $targets) { $targets = Get-Process | Where-Object { $_.ProcessName -like "*Shipping*" } }
+          if (-not $targets) { throw "no game process" }
+          foreach ($p in $targets) {
+            $rc = [Inj]::Go($p.Id, "D:\dp\Dumper-7.dll")
+            Write-Host "inject pid=$($p.Id) name=$($p.ProcessName) rc=$rc"
+          }
+
+      - name: Wait for usmap
+        shell: pwsh
+        run: |
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 6
+            if (Test-Path D:\Dumper-7\dump.log) {
+              $t = Get-Content D:\Dumper-7\dump.log -Tail 3 -ErrorAction SilentlyContinue
+              if ($t) { Write-Host "[$i] $($t -join ' | ')" }
+            }
+            $u = Get-ChildItem D:\Dumper-7 -Recurse -Filter *.usmap -ErrorAction SilentlyContinue
+            if ($u) { $u | Select-Object FullName,Length; break }
+            $pr = Get-Process | Where-Object { $_.ProcessName -like "*Shipping*" }
+            if (-not $pr) { Write-Host "[$i] game process gone" }
+          }
+          Get-ChildItem D:\Dumper-7 -Recurse | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 300 | Write-Host
+          if (Test-Path D:\Dumper-7\dump.log) { Get-Content D:\Dumper-7\dump.log -Tail 80 | Write-Host }
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-usmap
+          path: |
+            D:/Dumper-7/**/*.usmap
+            D:/Dumper-7/dump.log
+          if-no-files-found: warn
+          retention-days: 7
