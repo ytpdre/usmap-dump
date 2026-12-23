@@ -1,0 +1,52 @@
+name: tg-pass7
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "note"
+        required: false
+        default: "pass7"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch archive parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /opt/tg
+          python3 .github/scripts/fetch_tg.py /opt/tg 2>&1 | tail -2
+
+      - name: Merge
+        run: |
+          set -euo pipefail
+          cd /opt/tg
+          mkdir -p vol1 vol2 vol
+          tar -xzf CV.001.tgz -C vol1 || tar -xzf CV.001.tgz -C vol1
+          tar -xzf CV.002.tgz -C vol2 || tar -xzf CV.002.tgz -C vol2
+          mv vol1/* vol/emi.001; mv vol2/* vol/emi.002; cp CV.003.tgz vol/emi.003
+          rm -f CV.001.tgz CV.002.tgz CV.003.tgz
+          cat vol/emi.001 vol/emi.002 vol/emi.003 > /opt/tg/EMI.7z
+          rm -rf vol vol1 vol2
+          ls -l /opt/tg/EMI.7z
+
+      - name: Sweep
+        run: |
+          set +e
+          export LANG=C.UTF-8 LC_ALL=C.UTF-8
+          sudo apt-get update -qq >/dev/null 2>&1
+          sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+          for p in "da7596" "wk770" "www.wk770.com" "wk770.com" "migames" "migames.org" "miami123" \
+                   "2854634039" "101" "6955" "12645272" "Build12645272" "hycf001" "HYCF001" \
+                   "www.hycf001.com" "hy3001" "Hy3001" "t.me/hycf001" "123456" "123" "acg"; do
+            out=$(7z t -y "-p$p" /opt/tg/EMI.7z 2>&1 | grep -E "Wrong password|Everything is Ok|Cannot open|Data Error|ERROR" | head -2 | tr '\n' '|')
+            echo "PWD[$p] -> ${out:-no-marker}"
+            case "$out" in *"Everything is Ok"*) echo "PASSWORD_OK=[$p]"; break;; esac
+          done
