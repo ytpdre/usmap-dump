@@ -1,0 +1,72 @@
+name: tg-pass2
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "note"
+        required: false
+        default: "pass2"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch archive parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /opt/tg
+          python3 .github/scripts/fetch_tg.py /opt/tg 2>&1 | tail -3
+
+      - name: Merge into single 7z
+        run: |
+          set -euo pipefail
+          cd /opt/tg
+          mkdir -p vol1 vol2 vol
+          tar -xzf CV.001.tgz -C vol1
+          tar -xzf CV.002.tgz -C vol2
+          mv vol1/* vol/emi.001
+          mv vol2/* vol/emi.002
+          cp CV.003.tgz vol/emi.003
+          rm -f CV.001.tgz CV.002.tgz CV.003.tgz
+          cat vol/emi.001 vol/emi.002 vol/emi.003 > /opt/tg/EMI.7z
+          rm -rf vol vol1 vol2
+          ls -l /opt/tg/EMI.7z
+          df -h /opt
+
+      - name: Inspect entries
+        run: |
+          set +e
+          sudo apt-get update -qq >/dev/null 2>&1
+          sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+          7z l -slt /opt/tg/EMI.7z > /opt/tg/list.txt 2>&1
+          echo "entries=$(grep -c '^Path = ' /opt/tg/list.txt)"
+          echo "encrypted_lines:"; grep -c '^Encrypted = +' /opt/tg/list.txt
+          echo "==== exe entries"
+          grep -E '^Path = .*\.exe' /opt/tg/list.txt | head -20
+          echo "==== paks"
+          grep -E '^Path = .*Paks/' /opt/tg/list.txt | head -10
+          echo "==== top 15 biggest"
+          grep -E '^(Path|Size) = ' /opt/tg/list.txt | paste - - | sort -t= -k3 -rn | head -15
+
+      - name: Try passwords on a real file
+        run: |
+          set +e
+          TARGET=$(grep -E '^Path = .*\.exe' /opt/tg/list.txt | head -1 | sed 's/^Path = //')
+          echo "TARGET=[$TARGET]"
+          [ -z "$TARGET" ] && { echo "no exe found"; exit 0; }
+          mkdir -p /opt/out
+          for p in "migames.org" "miami123" "2854634039" "6955" "hycf001" "HYCF001" "Hy3001" "hycf" "123" "123456" "EmiliasPLAYROOM" "acg" "www.hycf001.com" "hycf.com" "HY" "hy"; do
+            rm -rf /opt/out/*
+            echo "===== try [$p]"
+            7z x -y "-p$p" -o/opt/out "$TARGET" 2>&1 | tail -8
+            n=$(find /opt/out -type f -size +0c | wc -l)
+            echo "  good files=$n"
+            if [ "$n" -gt 0 ]; then echo "PASSWORD_OK=[$p]"; find /opt/out -type f -printf "%s %p\n"; break; fi
+          done
