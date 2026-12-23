@@ -318,6 +318,33 @@ internal static class Program
         }
         if (probeNoUsmap) useUsmap = false;
 
+        if (mode == "umap")
+        {
+            var prov = Make(EGame.GAME_UE5_1, true);
+            var tp = prov.Mappings;
+            Console.WriteLine("[umap] provider=" + (tp == null ? "null" : tp.GetType().FullName));
+            var typesProp = tp?.GetType().GetProperty("Types");
+            var types = typesProp?.GetValue(tp) as System.Collections.IDictionary;
+            Console.WriteLine("[umap] structs=" + (types == null ? -1 : types.Count));
+            if (types != null)
+            {
+                var keys = types.Keys.Cast<object>().Select(o => o.ToString()).OrderBy(s => s).ToList();
+                Console.WriteLine("[umap] names-sample=" + string.Join(",", keys.Take(40)));
+                foreach (var q in new[] { "FStaticMaterial", "FStaticMeshRenderData", "FStaticMeshLODResources", "FMorphTargetLODModel", "FMorphTargetDelta", "FStaticMeshVertexBuffers", "FPositionVertexBuffer", "FStaticMeshSection" })
+                    Console.WriteLine($"[umap] has({q})={keys.Contains(q)}");
+                var sm = keys.FirstOrDefault(k => k.EndsWith("StaticMesh") );
+                foreach (var n in keys.Where(k => k.IndexOf("StaticMesh", StringComparison.OrdinalIgnoreCase) >= 0))
+                    Console.WriteLine("[umap] sm-struct " + n);
+                foreach (var n in keys.Where(k => k.IndexOf("Morph", StringComparison.OrdinalIgnoreCase) >= 0))
+                    Console.WriteLine("[umap] morph-struct " + n);
+                File.WriteAllLines(Path.Combine(outDir, "usmap_structs.txt"), keys);
+            }
+            consoleLogDump(types);
+            prov.Dispose();
+            Console.WriteLine("[done] mode=umap");
+            return 0;
+        }
+
         if (!string.IsNullOrEmpty(forcedGame) && Enum.TryParse<EGame>(forcedGame, true, out var fg)) game = fg;
         Console.WriteLine($"[game] {game} usmap={useUsmap}");
 
