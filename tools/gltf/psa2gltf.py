@@ -56,15 +56,27 @@ def parse_psa(path):
     keys = []  # (bone_idx, frame_idx, pos, quat, time)
     if 'ANIMKEYS' in ch:
         sz, cnt, st = ch['ANIMKEYS']
-        nb = info.get('total_bones') or len(bones)
+        nb = info.get('total_bones') or len(bones) or 1
+        bad = 0
         for i in range(cnt):
             o = st + i*sz
-            px, py, pz = struct.unpack_from('<3f', data, o)
-            qx, qy, qz, qw = struct.unpack_from('<4f', data, o+12)
-            t = struct.unpack_from('<f', data, o+28)[0]
+            try:
+                px, py, pz = struct.unpack_from('<3f', data, o)
+                qx, qy, qz, qw = struct.unpack_from('<4f', data, o+12)
+                t = struct.unpack_from('<f', data, o+28)[0]
+            except Exception:
+                bad += 1
+                continue
             bi = i % nb
             fi = i // nb
             keys.append((bi, fi, (px, py, pz), (qx, qy, qz, qw), t))
+        if bad:
+            print('[psa] %s skip-malformed-keys=%d' % (path, bad))
+    if not bones and keys:
+        # PSA 未带 BONENAMES：按 key 里的骨骼索引补占位骨骼，保证通道可落地
+        mx = max(k[0] for k in keys) + 1
+        bones = [dict(name='bone_%d' % i, parent=(i-1 if i else -1), nchild=0) for i in range(mx)]
+        print('[psa] %s synthetic-bones=%d' % (path, mx))
     return dict(bones=bones, info=info, keys=keys, nkeys=ch.get('ANIMKEYS', (0, 0, 0))[1])
 
 
