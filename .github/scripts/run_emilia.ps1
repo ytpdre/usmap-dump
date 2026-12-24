@@ -72,7 +72,7 @@ function Find-Usmap {
 }
 
 function Dump-GameLogs([string]$tag) {
-  $logs = Get-ChildItem $Root -Recurse -Filter *.log | Where-Object { $_.FullName -match 'Saved\\Logs' } | Sort-Object LastWriteTime -Descending | Select-Object -First 2
+  $logs = Get-ChildItem $Root -Recurse -Filter *.log | Sort-Object LastWriteTime -Descending | Select-Object -First 3
   foreach ($l in $logs) {
     Log ("GAMELOG " + $l.FullName + " bytes=" + $l.Length)
     Get-Content $l.FullName -Tail 45 -ErrorAction SilentlyContinue | ForEach-Object { Log ("  | " + $_) }
@@ -84,28 +84,30 @@ function Try-Dump([string]$tag, [string]$exe, [string]$args_) {
   Log ("######## START " + $tag + " exe=" + $exe + " args=" + $args_)
   if (-not $exe) { Log "ABORT: no exe"; return $null }
   Get-Process | Where-Object { $_.ProcessName -like "*Unreal*" -or $_.ProcessName -like "*Emilia*" -or $_.ProcessName -like "*PLAYROOM*" } | Stop-Process -Force
-  Start-Sleep -Seconds 2
+  Start-Sleep -Seconds 10
   $wd = Split-Path $exe
   $p = Start-Process -FilePath $exe -ArgumentList $args_ -WorkingDirectory $wd -PassThru
   Log ("launcher pid=" + $p.Id)
   $ok = $false
   $engName = ""
   $engId = 0
-  for ($i = 0; $i -lt 30; $i++) {
-    Start-Sleep -Seconds 2
-    $eng = Get-Process | Where-Object { ($_.ProcessName -like "*Unreal*" -or $_.ProcessName -like "*PLAYROOM*" -or $_.ProcessName -like "*Shipping*") -and $_.Id -ne $p.Id }
+  for ($i = 0; $i -lt 50; $i++) {
+    Start-Sleep -Seconds 3
+    $eng = Get-Process | Where-Object { ($_.ProcessName -like "*Unreal*" -or $_.ProcessName -like "*PLAYROOM*") -and $_.Id -ne $p.Id }
     $alive = (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)
     if ($eng) {
-      $mem = [math]::Round(($eng | Measure-Object WorkingSet64 -Sum).Sum / 1MB)
-      $engName = $eng[0].ProcessName
-      $engId = $eng[0].Id
-      Log ("[$i] engine pid=" + ($eng.Id -join ',') + " name=" + ($eng.ProcessName -join ',') + " mem=" + $mem + "MB")
-      if ($mem -ge 300 -or ($i -ge 10 -and $mem -ge 60)) { $ok = $true; break }
+      $e0 = $eng | Select-Object -First 1
+      $mem = [math]::Round($e0.WorkingSet64 / 1MB)
+      $wnd = $e0.MainWindowHandle
+      $engName = $e0.ProcessName
+      $engId = $e0.Id
+      Log ("[" + $i + "] engine pid=" + $e0.Id + " name=" + $engName + " mem=" + $mem + "MB window=" + $wnd + " threads=" + $e0.Threads.Count)
+      if ($mem -ge 400 -or ($wnd -ne 0 -and $mem -ge 150) -or ($i -ge 40 -and $mem -ge 150)) { $ok = $true; break }
     } elseif (-not $alive) {
-      Log ("[$i] launcher exited code=" + $p.ExitCode + " no engine")
+      Log ("[" + $i + "] launcher exited no engine")
       break
     } else {
-      Log ("[$i] launcher alive mem=" + [math]::Round($p.WorkingSet64 / 1MB) + "MB")
+      Log ("[" + $i + "] launcher only mem=" + [math]::Round($p.WorkingSet64 / 1MB) + "MB")
     }
   }
   if (-not $ok) {
@@ -147,8 +149,8 @@ function Try-Dump([string]$tag, [string]$exe, [string]$args_) {
 $found = $null
 $attempts = @()
 if ($launcher) {
+  $attempts += @{ tag = "launcher-windowed"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -windowed -d3d11 -ResX=800 -ResY=600 -log" }
   $attempts += @{ tag = "launcher-nullrhi"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -nullrhi -log" }
-  $attempts += @{ tag = "launcher-windowed"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -windowed -d3d11 -ResX=640 -ResY=480 -log" }
 }
 if ($shipping) {
   $attempts += @{ tag = "shipping-windowed"; exe = $shipping.FullName; a = "-unattended -nosound -nosplash -windowed -d3d11 -ResX=640 -ResY=480 -log" }
