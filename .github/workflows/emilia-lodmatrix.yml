@@ -17,6 +17,10 @@ on:
         description: "usmap path"
         required: false
         default: "Mappings/EmiliaPLAYROOM-5.1.0.usmap"
+      only:
+        description: "all | legacy | skip0 | skip1 | nostrip | scan"
+        required: false
+        default: "all"
 
 permissions:
   contents: write
@@ -29,6 +33,7 @@ env:
 
 jobs:
   lodmatrix:
+    if: ${{ inputs.only == 'all' || inputs.only == matrix.lodmode }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
@@ -47,9 +52,21 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Clone CUE4Parse fork
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
-          git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
+          set -uo pipefail
+          REPO_URL="https://x-access-token:${GH_TOKEN}@github.com/ytpdre/CUE4Parse.git"
+          for i in 1 2 3 4 5; do
+            if git clone --depth 1 -b diag-bindings "$REPO_URL" "cue4try$i"; then
+              ln -sfn "cue4try$i" cue4
+              echo "clone ok on try $i"
+              break
+            fi
+            echo "clone retry $i"
+            sleep $((i * 10))
+          done
+          test -d cue4/.git || { echo "CLONE FAILED"; exit 1; }
           git -C cue4 log -1 --format='%H %s'
 
       - name: Fetch PC paks
