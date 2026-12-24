@@ -77,7 +77,12 @@ $scan = @("C:\Dumper-7", "D:\dumper", (Join-Path $Root "Dumper-7"), (Join-Path $
 foreach ($s in $scan) { New-Item -ItemType Directory -Force -Path $s | Out-Null }
 
 function Find-Usmap {
-  $u = Get-ChildItem $scan, $Root -Recurse -Filter *.usmap | Sort-Object Length -Descending | Select-Object -First 1
+  $all = @()
+  foreach ($base in $scan) {
+    try { $all += Get-ChildItem -Path $base -Recurse -Filter *.usmap -ErrorAction SilentlyContinue } catch { }
+  }
+  try { $all += Get-ChildItem -Path $Root -Recurse -Filter *.usmap -ErrorAction SilentlyContinue } catch { }
+  $u = $all | Sort-Object Length -Descending | Select-Object -First 1
   if ($u) { return $u.FullName } else { return $null }
 }
 
@@ -162,7 +167,6 @@ function Try-Dump([string]$tag, [string]$exe, [string]$args_) {
 $found = $null
 $attempts = @()
 if ($launcher) {
-  $attempts += @{ tag = "launcher-windowed"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -windowed -d3d11 -nohmd -ResX=800 -ResY=600 -log -abslog=D:\G\game.log" }
   $attempts += @{ tag = "launcher-nullrhi"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -nullrhi -nohmd -log -abslog=D:\G\game.log" }
 }
 if ($shipping) {
@@ -181,7 +185,11 @@ if ($found) {
   Log ("OK usmap=" + $found + " -> " + $dest + " size=" + (Get-Item $dest).Length)
   $stage = "D:\stage\d7"
   New-Item -ItemType Directory -Force -Path $stage | Out-Null
-  Copy-Item "$scan\*" $stage -Recurse -Force
+  foreach ($s2 in $scan) { if (Test-Path $s2) { Copy-Item (Join-Path $s2 '*') $stage -Recurse -Force -ErrorAction SilentlyContinue } }
+  $dm = Get-ChildItem $stage -Recurse -Filter *.usmap -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 1
+  if ($dm) { Log ("stage_usmap=" + $dm.FullName + " size=" + $dm.Length) }
+  Copy-Item $found (Join-Path $OutDir "usmap_latest.usmap") -Force
+  Log ("outdir usmap_latest size=" + (Get-Item (Join-Path $OutDir "usmap_latest.usmap")).Length)
   Compress-Archive -Path "$stage\*" -DestinationPath "D:\stage\Dumper7_Output.zip" -Force
   Log ("zip=" + (Get-Item "D:\stage\Dumper7_Output.zip").Length)
 } else {
