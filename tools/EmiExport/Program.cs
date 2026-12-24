@@ -429,29 +429,17 @@ internal static class Program
                 Console.WriteLine("[raw-hit] " + key);
                 var baseName = Path.GetFileName(key);
                 var rawDone = false;
-                foreach (var m in methods)
+                try
                 {
-                    var ps = m.GetParameters();
-                    if (ps.Length != 3 || ps[0].ParameterType != typeof(string) || ps[1].ParameterType != typeof(string)) continue;
-                    try
-                    {
-                        var ret = m.Invoke(provider, new object[] { key, "", StringComparison.Ordinal });
-                        if (ret is System.Collections.IDictionary d)
-                        {
-                            foreach (System.Collections.DictionaryEntry e in d)
-                            {
-                                var bytes = e.Value as byte[];
-                                if (bytes == null) continue;
-                                var f = Path.Combine(rawDir, baseName + "." + e.Key);
-                                File.WriteAllBytes(f, bytes);
-                                Console.WriteLine("[raw-out] " + f + " " + bytes.Length);
-                            }
-                            rawDone = true;
-                            break;
-                        }
-                    }
-                    catch (Exception ex) { Console.WriteLine("[raw-err] " + m.Name + " " + ex.GetType().Name + ": " + (ex.InnerException ?? ex).Message); }
+                    var gf = provider.Files[key];
+                    using var ar = gf.GetReader();
+                    var bytes = ar.ReadBytes(0, (int) ar.Length);
+                    var f = Path.Combine(rawDir, baseName);
+                    File.WriteAllBytes(f, bytes);
+                    Console.WriteLine("[raw-out] " + f + " " + bytes.Length);
+                    rawDone = true;
                 }
+                catch (Exception ex) { Console.WriteLine("[raw-err] " + ex.GetType().Name + ": " + (ex.InnerException ?? ex).Message); }
                 if (!rawDone) Console.WriteLine("[raw-fail] " + key);
             }
             Console.WriteLine("[done] mode=rawdump");
