@@ -90,6 +90,7 @@ function Try-Dump([string]$tag, [string]$exe, [string]$args_) {
   Log ("launcher pid=" + $p.Id)
   $ok = $false
   $engName = ""
+  $engId = 0
   for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Seconds 2
     $eng = Get-Process | Where-Object { ($_.ProcessName -like "*Unreal*" -or $_.ProcessName -like "*PLAYROOM*" -or $_.ProcessName -like "*Shipping*") -and $_.Id -ne $p.Id }
@@ -97,6 +98,7 @@ function Try-Dump([string]$tag, [string]$exe, [string]$args_) {
     if ($eng) {
       $mem = [math]::Round(($eng | Measure-Object WorkingSet64 -Sum).Sum / 1MB)
       $engName = $eng[0].ProcessName
+      $engId = $eng[0].Id
       Log ("[$i] engine pid=" + ($eng.Id -join ',') + " name=" + ($eng.ProcessName -join ',') + " mem=" + $mem + "MB")
       if ($mem -ge 300 -or ($i -ge 10 -and $mem -ge 60)) { $ok = $true; break }
     } elseif (-not $alive) {
@@ -128,9 +130,13 @@ function Try-Dump([string]$tag, [string]$exe, [string]$args_) {
     $mods = Get-Process | Where-Object { $_.ProcessName -like "*Unreal*" } | ForEach-Object { $_.Modules | Where-Object { $_.ModuleName -like "*Dumper*" } | ForEach-Object { $_.ModuleName } }
     Log ("[$r] dumper_mods=" + ($mods -join ',') + " usmap=none")
     try {
-      Add-Type -AssemblyName System.Windows.Forms
-      [System.Windows.Forms.SendKeys]::SendWait("{INSERT}")
-    } catch { }
+      $ws = New-Object -ComObject WScript.Shell
+      $null = $ws.AppActivate($engId)
+      Start-Sleep -Milliseconds 500
+      $ws.SendKeys("{INSERT}")
+      Start-Sleep -Milliseconds 800
+      $ws.SendKeys("{ENTER}")
+    } catch { Log ("hotkey err " + $_.Exception.Message) }
   }
   $um = Find-Usmap
   Dump-GameLogs ($tag + "-post")
