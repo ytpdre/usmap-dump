@@ -497,7 +497,8 @@ internal static class Program
             }
             if (done % 500 == 0)
                 Console.WriteLine($"[progress] {done}/{assetKeys.Count} anims={anims.Count} meshes={meshes.Count} skels={skeletons.Count} errs={loadErrs} {sw.Elapsed.TotalSeconds:F0}s");
-            if (limit > 0 && anims.Count + meshes.Count >= limit) break;
+        // EMI: limit no longer truncates collection; it only caps the export stage
+
         }
         Console.WriteLine($"[collect] anims={anims.Count} meshes={meshes.Count} skels={skeletons.Count} loadErrs={loadErrs}");
         var top = new StringBuilder();
