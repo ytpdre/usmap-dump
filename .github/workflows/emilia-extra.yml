@@ -19,6 +19,10 @@ on:
         description: "force EGame, empty = UE5_EA_Legacy"
         required: false
         default: ""
+      lodmode:
+        description: "EMI_LOD_MODE, e.g. emilod (decoded UE5.1 cooked layout)"
+        required: false
+        default: ""
       tag:
         description: "atomgit release tag holding the paks"
         required: false
@@ -115,9 +119,12 @@ jobs:
         run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
 
       - name: Run export
+        env:
+          EMI_LOD_MODE: ${{ inputs.lodmode }}
         run: |
           set -uo pipefail
           mkdir -p out
+          echo "EMI_LOD_MODE=${EMI_LOD_MODE:-<unset>} mode=${{ inputs.mode }} game=${{ inputs.game }}"
           {
             dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
               input/paks "${MAPPING}" out \
@@ -126,7 +133,7 @@ jobs:
             find out -type f | head -300
             du -sh out/*
             df -h /
-          } 2>&1 | tee out/run.log | tail -300
+          } 2>&1 | tee out/run.log | grep -aE "emilod|\[lod\]|\[static\]|\[counts\]|\[game\]|\[collect\]|\[trace-rd\]|error CS|Unhandled exception" | tail -600
 
       - name: 诊断导出产物
         if: always()
@@ -137,6 +144,11 @@ jobs:
           find out -type f -name '*.*' | sed 's/.*\.//' | sort | uniq -c | sort -rn | head -15
           echo '--- log tail ---'
           tail -40 out/run.log 2>/dev/null || true
+          echo '--- emilod summary ---'
+          echo "ok=$(grep -ac '\[emilod\].*OK ' out/run.log 2>/dev/null || echo 0) reject=$(grep -ac '\[emilod\].*REJECT' out/run.log 2>/dev/null || echo 0) exc=$(grep -ac '\[emilod\].*EXC' out/run.log 2>/dev/null || echo 0)"
+          grep -a '\[emilod\].*REJECT' out/run.log 2>/dev/null | sed 's/.*REJECT/REJECT/' | sort | uniq -c | sort -rn | head -20 || true
+          echo '--- build errors ---'
+          grep -aE "error CS" out/run.log 2>/dev/null | head -40 || true
 
       - name: Probe dump
         if: always()
