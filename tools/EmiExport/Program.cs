@@ -431,13 +431,24 @@ internal static class Program
                 var rawDone = false;
                 try
                 {
-                    var gf = provider.Files[key];
-                    using var ar = gf.GetReader();
-                    var bytes = ar.ReadBytes(0, (int) ar.Length);
-                    var f = Path.Combine(rawDir, baseName);
-                    File.WriteAllBytes(f, bytes);
-                    Console.WriteLine("[raw-out] " + f + " " + bytes.Length);
-                    rawDone = true;
+                    var mSave = provider.GetType().GetMethods()
+                        .FirstOrDefault(x => x.Name == "SavePackage" && x.GetParameters().Length == 1 && x.GetParameters()[0].ParameterType == typeof(string));
+                    if (mSave == null) throw new Exception("no SavePackage(string)");
+                    var ret = mSave.Invoke(provider, new object[] { key });
+                    if (ret is System.Collections.IEnumerable en)
+                    {
+                        foreach (var kv in en)
+                        {
+                            var t = kv!.GetType();
+                            var kk = t.GetProperty("Key")!.GetValue(kv) as string ?? "data";
+                            var vv = t.GetProperty("Value")!.GetValue(kv) as byte[];
+                            if (vv == null || vv.Length == 0) continue;
+                            var f = Path.Combine(rawDir, kk.Replace('/', '_').Replace('\\', '_'));
+                            File.WriteAllBytes(f, vv);
+                            Console.WriteLine("[raw-out] " + f + " " + vv.Length);
+                            rawDone = true;
+                        }
+                    }
                 }
                 catch (Exception ex) { Console.WriteLine("[raw-err] " + ex.GetType().Name + ": " + (ex.InnerException ?? ex).Message); }
                 if (!rawDone) Console.WriteLine("[raw-fail] " + key);
