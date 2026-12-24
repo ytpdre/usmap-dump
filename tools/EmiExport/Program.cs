@@ -20,7 +20,7 @@ internal static class Program
         if (withUsmap && File.Exists(UsmapPath))
             p.MappingsContainer = new FileUsmapTypeMappingsProvider(UsmapPath);
         p.Initialize();
-        ApplyStructFix(p);
+        if (withUsmap) ApplyStructFix(p);
         foreach (var mname in new[] { "Mount", "MountVfs" })
         {
             var mi = p.GetType().GetMethod(mname, Type.EmptyTypes);
@@ -410,6 +410,54 @@ internal static class Program
         Console.WriteLine($"[game] {game} usmap={useUsmap}");
 
         var provider = Make(game, useUsmap);
+        if (mode == "rawdump")
+        {
+            var rawDir = Path.Combine(outDir, "raw");
+            Directory.CreateDirectory(rawDir);
+            var wants = filter.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+            Console.WriteLine("[raw] wants=" + wants.Count + " pakDir=" + PakDir);
+            var methods = provider.GetType().GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                                   .Where(m => m.Name == "SavePackage").ToList();
+            foreach (var m in methods)
+                Console.WriteLine("[raw-api] " + m.Name + "(" + string.Join(", ", m.GetParameters().Select(x => x.ParameterType.Name + " " + x.Name)) + ")");
+            foreach (var w in wants)
+            {
+                var key = provider.Files.Keys.FirstOrDefault(k => k.EndsWith("/" + w + ".uasset", StringComparison.OrdinalIgnoreCase))
+                          ?? provider.Files.Keys.FirstOrDefault(k => k.Equals(w + ".uasset", StringComparison.OrdinalIgnoreCase))
+                          ?? provider.Files.Keys.FirstOrDefault(k => k.EndsWith("/" + w, StringComparison.OrdinalIgnoreCase));
+                if (key == null) { Console.WriteLine("[raw-miss] " + w); continue; }
+                Console.WriteLine("[raw-hit] " + key);
+                var baseName = Path.GetFileName(key);
+                var done = false;
+                foreach (var m in methods)
+                {
+                    var ps = m.GetParameters();
+                    if (ps.Length != 3 || ps[0].ParameterType != typeof(string) || ps[1].ParameterType != typeof(string)) continue;
+                    try
+                    {
+                        var ret = m.Invoke(provider, new object[] { key, "", StringComparison.Ordinal });
+                        if (ret is System.Collections.IDictionary d)
+                        {
+                            foreach (System.Collections.DictionaryEntry e in d)
+                            {
+                                var bytes = e.Value as byte[];
+                                if (bytes == null) continue;
+                                var f = Path.Combine(rawDir, baseName + "." + e.Key);
+                                File.WriteAllBytes(f, bytes);
+                                Console.WriteLine("[raw-out] " + f + " " + bytes.Length);
+                            }
+                            done = true;
+                            break;
+                        }
+                    }
+                    catch (Exception ex) { Console.WriteLine("[raw-err] " + m.Name + " " + ex.GetType().Name + ": " + (ex.InnerException ?? ex).Message); }
+                }
+                if (!done) Console.WriteLine("[raw-fail] " + key);
+            }
+            Console.WriteLine("[done] mode=rawdump");
+            return 0;
+        }
+
         var assetKeys = provider.Files.Keys.Where(k => k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)
                                                        && k.IndexOf("/Engine/", StringComparison.OrdinalIgnoreCase) < 0).ToList();
         Console.WriteLine($"[files] uasset={assetKeys.Count}");
