@@ -472,20 +472,29 @@ internal static class Program
         var typeCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var loadErrs = 0;
         var done = 0;
+        var staticAddrs = new List<string>();
+        var keysFile = Environment.GetEnvironmentVariable("EMI_STATIC_KEYS_FILE");
+        var keysDump = Environment.GetEnvironmentVariable("EMI_STATIC_KEYS_DUMP");
+        var keysList = new List<string>();
+        if (!string.IsNullOrEmpty(keysFile) && File.Exists(keysFile))
+            keysList = File.ReadAllLines(keysFile).Where(x => x.Trim().Length > 0).ToList();
+        if (keysList.Count > 0) { assetKeys = new List<string>(); Console.WriteLine($"[keys-mode] all={keysList.Count}"); }
         foreach (var k in assetKeys)
         {
             done++;
             if (!string.IsNullOrEmpty(filter) && k.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
             try
             {
-                foreach (var ex in provider.LoadPackage(k).GetExports())
+                var _exps = provider.LoadPackage(k).GetExports();
+                for (int _ei = 0; _ei < _exps.Length; _ei++)
                 {
+                    var ex = _exps[_ei];
                     var t = ex.ExportType ?? ex.GetType().Name;
                     typeCounts[t] = typeCounts.GetValueOrDefault(t) + 1;
                     if (ex is UAnimationAsset) anims.Add(ex);
                     else if (ex is USkeletalMesh) meshes.Add(ex);
                     else if (ex is USkeleton) skeletons.Add(ex);
-                    else if (ex is CUE4Parse.UE4.Assets.Exports.StaticMesh.UStaticMesh) statics.Add(ex);
+                    else if (ex is CUE4Parse.UE4.Assets.Exports.StaticMesh.UStaticMesh) { statics.Add(ex); staticAddrs.Add(k + "\t" + _ei); }
                     else if (t == "SoundWave") sounds.Add(ex);
                     else if (t == "MorphTarget") morphs.Add(ex);
                 }
@@ -501,6 +510,12 @@ internal static class Program
 
         }
         Console.WriteLine($"[collect] anims={anims.Count} meshes={meshes.Count} skels={skeletons.Count} loadErrs={loadErrs}");
+        if (!string.IsNullOrEmpty(keysDump))
+        {
+            await File.WriteAllLinesAsync(keysDump, staticAddrs);
+            Console.WriteLine($"[static-keys] wrote={staticAddrs.Count} -> {keysDump}");
+            return 0;
+        }
         var top = new StringBuilder();
         foreach (var kv in typeCounts.OrderByDescending(x => x.Value).Take(40)) top.AppendLine($"{kv.Value}\t{kv.Key}");
         Console.WriteLine("[types]\n" + top);
@@ -508,6 +523,25 @@ internal static class Program
 
         var wantMesh = mode is "mesh" or "all";
         var wantAnim = mode is "anim" or "all";
+        if (keysList.Count > 0)
+        {
+            var _chunk = int.TryParse(Environment.GetEnvironmentVariable("EMI_CHUNK"), out var _ck) && _ck > 0 ? _ck : 40;
+            var _ko = int.TryParse(Environment.GetEnvironmentVariable("EMI_KEY_OFFSET"), out var _koV) ? Math.Max(0, _koV) : 0;
+            var _slice = keysList.Skip(_ko).Take(_chunk).ToList();
+            foreach (var _line in _slice)
+            {
+                var _pp = _line.Split('\t');
+                if (_pp.Length < 2) continue;
+                try
+                {
+                    var _e = provider.LoadPackage(_pp[0]).GetExports();
+                    var _ix = int.Parse(_pp[1]);
+                    if (_ix < _e.Length && _e[_ix] is CUE4Parse.UE4.Assets.Exports.StaticMesh.UStaticMesh _m) statics.Add(_m);
+                }
+                catch (Exception _ex) { loadErrs++; if (loadErrs <= 5) Console.WriteLine("[keyserr] " + _pp[0] + " " + _ex.GetType().Name + ": " + _ex.Message); }
+            }
+            Console.WriteLine($"[keys-slice] chunk={_chunk} off={_ko} got={statics.Count} of all={keysList.Count}");
+        }
         var wantExtra = mode is "extra";
         var wantStatic = wantExtra || mode == "static" || mode == "staticall";
         var wantSound = wantExtra || mode == "sound" || mode == "soundall";
@@ -559,6 +593,7 @@ internal static class Program
             }
         }
         var emiOffset = int.TryParse(Environment.GetEnvironmentVariable("EMI_OFFSET"), out var _emiOff) ? Math.Max(0, _emiOff) : 0;
+        if (keysList.Count > 0) emiOffset = 0;
         var emiDop = (int.TryParse(Environment.GetEnvironmentVariable("EMI_DOP"), out var _emiDop) && _emiDop > 0) ? _emiDop : 4;
         Console.WriteLine($"[cfg] emiOffset={emiOffset} emiDop={emiDop}");
         if (emiOffset > 0 && wantStatic && statics.Count > 0)
