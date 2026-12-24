@@ -21,6 +21,10 @@ on:
         description: "all | legacy | skip0 | skip1 | nostrip | scan"
         required: false
         default: "all"
+      filter:
+        description: "staticmesh name filter (empty = all)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -117,11 +121,11 @@ jobs:
             echo "=== usmap info ==="
             ls -l "$U"
             dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
-              input/paks "$U" out "${{ inputs.mode }}" 0 "" "GAME_UE5_1" || echo "[run] exit=$?"
+              input/paks "$U" out "${{ inputs.mode }}" 0 "${{ inputs.filter }}" "GAME_UE5_1" || echo "[run] exit=$?"
             echo "=== out tree ==="
             find out -type f | head -100
             du -sh out/* 2>/dev/null || true
-          } 2>&1 | tee out/run.log | tail -800
+          } 2>&1 | tee out/run.log
 
       - name: Summarize (${{ matrix.lodmode }})
         if: always() && (${{ inputs.only == 'all' || inputs.only == matrix.lodmode }})
