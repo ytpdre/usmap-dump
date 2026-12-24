@@ -23,6 +23,14 @@ on:
         description: "EMI_LOD_MODE, e.g. emilod (decoded UE5.1 cooked layout)"
         required: false
         default: ""
+      chunk:
+        description: "per-process static batch size, 0 = single process"
+        required: false
+        default: "0"
+      dop:
+        description: "EMI_DOP worker parallelism, empty = 4"
+        required: false
+        default: ""
       tag:
         description: "atomgit release tag holding the paks"
         required: false
@@ -121,19 +129,54 @@ jobs:
       - name: Run export
         env:
           EMI_LOD_MODE: ${{ inputs.lodmode }}
+          EMI_DOP: ${{ inputs.dop }}
         run: |
           set -uo pipefail
           mkdir -p out
-          echo "EMI_LOD_MODE=${EMI_LOD_MODE:-<unset>} mode=${{ inputs.mode }} game=${{ inputs.game }}"
-          {
-            dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
-              input/paks "${MAPPING}" out \
-              "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "${{ inputs.game }}"
-            echo "=== out tree ==="
-            find out -type f | head -300
-            du -sh out/*
-            df -h /
-          } 2>&1 | tee out/run.log | grep -aE "emilod|\[lod\]|\[static\]|\[counts\]|\[game\]|\[collect\]|\[trace-rd\]|error CS|Unhandled exception" | tail -600
+          LOG=out/run.log
+          : > "$LOG"
+          MODE="${{ inputs.mode }}"
+          LIMIT="${{ inputs.limit }}"
+          CHUNK="${{ inputs.chunk }}"
+          FILTER="${{ inputs.filter }}"
+          GAME="${{ inputs.game }}"
+          echo "EMI_LOD_MODE=${EMI_LOD_MODE:-<unset>} mode=$MODE game=$GAME limit=$LIMIT chunk=$CHUNK dop=${EMI_DOP:-4}"
+          free -m || true
+          one() {
+            off="$1"; lim="$2"
+            echo "[chunk-start] offset=$off limit=$lim" >> "$LOG"
+            EMI_OFFSET="$off" dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+              input/paks "${MAPPING}" out "$MODE" "$lim" "$FILTER" "$GAME" >> "$LOG" 2>&1
+            rc=$?
+            echo "[chunk-end] offset=$off rc=$rc" >> "$LOG"
+            return $rc
+          }
+          if [ "${CHUNK:-0}" -le 0 ]; then
+            one 0 "$LIMIT" || echo "[warn] single-run rc=$?"
+          else
+            off=0
+            while :; do
+              before=$(wc -l < "$LOG")
+              one "$off" "$CHUNK" || echo "[warn] chunk off=$off rc=$?"
+              new=$(tail -n +$((before+1)) "$LOG" || true)
+              line=$(printf '%s\n' "$new" | grep -a '^\[static\] total=' | tail -1 || true)
+              mem=$(free -m | awk '/Mem:/{print $3"/"$2"M"}')
+              echo "[chunk] off=$off :: ${line:-<no-static-tail>} :: mem=$mem"
+              if [ -z "$line" ]; then break; fi
+              got=$(printf '%s' "$line" | sed -n 's/.*total=\([0-9][0-9]*\).*/\1/p')
+              if [ -z "$got" ] || [ "$got" -eq 0 ]; then break; fi
+              off=$((off+got))
+              if [ "$off" -ge 2000 ]; then break; fi
+            done
+          fi
+          echo "=== out tree ==="
+          find out -maxdepth 2 -type f | head -60 || true
+          du -sh out/* 2>/dev/null | head -20 || true
+          df -h / || true
+          echo "=== static batches ==="
+          grep -a '^\[static\] total=' "$LOG" || true
+          echo "=== emilod lines ==="
+          grep -ac '\[emilod\]' "$LOG" || true
 
       - name: 诊断导出产物
         if: always()
