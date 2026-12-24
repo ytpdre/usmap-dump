@@ -47,7 +47,8 @@ $exclude = 'Shipping', 'Crash', 'Prereq', 'Uninstall', 'Bootstrap', 'Setup', 'Un
 $cands = $exes | Where-Object { $n = $_.Name; -not ($exclude | Where-Object { $n -like "*$_*" }) }
 $launcher = ($cands | Where-Object { $_.Name -like "*PLAYROOM*" } | Select-Object -First 1)
 if (-not $launcher) { $launcher = ($cands | Select-Object -First 1) }
-$shipping = $exes | Where-Object { $_.Name -like "*Shipping*" } | Select-Object -First 1
+$shipping = $exes | Where-Object { $_.Name -like "*Shipping*" -and $_.FullName -notlike "*\VR\*" } | Select-Object -First 1
+if (-not $shipping) { $shipping = $exes | Where-Object { $_.Name -like "*Shipping*" } | Select-Object -First 1 }
 Log ("launcher=" + $(if ($launcher) { $launcher.FullName } else { "none" }))
 Log ("shipping=" + $(if ($shipping) { $shipping.FullName } else { "none" }))
 
@@ -88,14 +89,16 @@ function Try-Dump([string]$tag, [string]$exe, [string]$args_) {
   $p = Start-Process -FilePath $exe -ArgumentList $args_ -WorkingDirectory $wd -PassThru
   Log ("launcher pid=" + $p.Id)
   $ok = $false
+  $engName = ""
   for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Seconds 2
-    $eng = Get-Process | Where-Object { $_.ProcessName -like "*Unreal*" -and $_.Id -ne $p.Id }
+    $eng = Get-Process | Where-Object { ($_.ProcessName -like "*Unreal*" -or $_.ProcessName -like "*PLAYROOM*" -or $_.ProcessName -like "*Shipping*") -and $_.Id -ne $p.Id }
     $alive = (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)
     if ($eng) {
       $mem = [math]::Round(($eng | Measure-Object WorkingSet64 -Sum).Sum / 1MB)
-      Log ("[$i] engine pid=" + ($eng.Id -join ',') + " mem=" + $mem + "MB")
-      if ($mem -ge 400) { $ok = $true; break }
+      $engName = $eng[0].ProcessName
+      Log ("[$i] engine pid=" + ($eng.Id -join ',') + " name=" + ($eng.ProcessName -join ',') + " mem=" + $mem + "MB")
+      if ($mem -ge 300 -or ($i -ge 10 -and $mem -ge 60)) { $ok = $true; break }
     } elseif (-not $alive) {
       Log ("[$i] launcher exited code=" + $p.ExitCode + " no engine")
       break
@@ -113,7 +116,8 @@ function Try-Dump([string]$tag, [string]$exe, [string]$args_) {
   Start-Sleep -Seconds 60
   Dump-GameLogs ($tag + "-pre")
 
-  $env:TARGET_EXE = Split-Path $exe -Leaf
+  if (-not $engName) { $engName = Split-Path $exe -Leaf }
+  $env:TARGET_EXE = $engName
   Log ("inject target=" + $env:TARGET_EXE)
   & python .github/scripts/inject_emilia.py 2>&1 | ForEach-Object { Log ("  inj| " + $_) }
 
