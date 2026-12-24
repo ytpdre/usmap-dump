@@ -1,0 +1,140 @@
+name: Emilia LOD Layout Matrix
+
+# 并行验证 FStaticMeshLODResources cooked 头部布局的 5 种假设，
+# 用日志里的 [static] ok 数判定哪种假设能真正解出顶点/索引缓冲。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "paks release tag"
+        required: false
+        default: "emilia-paks-20261222"
+      mode:
+        description: "export mode"
+        required: false
+        default: "static"
+      usmap:
+        description: "usmap path"
+        required: false
+        default: "Mappings/EmiliaPLAYROOM-5.1.0.usmap"
+
+permissions:
+  contents: write
+
+env:
+  CUE4PARSE_SKIP_NATIVE: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  BASE_URL: https://atomgit.com/aztcd/motion/releases/download
+
+jobs:
+  lodmatrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        lodmode: [legacy, skip0, skip1, nostrip, scan]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Clone CUE4Parse fork
+        run: |
+          set -euo pipefail
+          git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
+          git -C cue4 log -1 --format='%H %s'
+
+      - name: Fetch PC paks
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          mkdir -p input/paks
+          OUT=input/paks/EmiliasPLAYROOM-Windows.ucas
+          : > "$OUT"
+          for i in $(seq -f "%03g" 0 46); do
+            ok=0
+            for attempt in 1 2 3; do
+              if curl -fsSL --max-time 900 -o /tmp/part.bin "$BASE_URL/$TAG/ucas.part$i"; then ok=1; break; fi
+              echo "retry $i attempt $attempt"; sleep 5
+            done
+            if [ "$ok" != "1" ] || [ ! -s /tmp/part.bin ]; then echo "MISSING part $i"; exit 1; fi
+            cat /tmp/part.bin >> "$OUT"
+            rm -f /tmp/part.bin
+          done
+          for f in EmiliasPLAYROOM-Windows.utoc EmiliasPLAYROOM-Windows.pak global.ucas global.utoc; do
+            curl -fsSL --retry 3 -o "input/paks/$f" "$BASE_URL/$TAG/$f"
+          done
+          ls -l input/paks | head
+
+      - name: Build exporter
+        run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
+
+      - name: Run export (${{ matrix.lodmode }})
+        env:
+          EMI_LOD_MODE: ${{ matrix.lodmode }}
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          U="${{ inputs.usmap }}"
+          export SM_FORCE_COOKED="1"
+          export EMI_STRUCTFIX="1"
+          export EMI_LOD_MODE="${{ matrix.lodmode }}"
+          echo "[mode] EMI_LOD_MODE=$EMI_LOD_MODE"
+          {
+            echo "=== usmap info ==="
+            ls -l "$U"
+            dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+              input/paks "$U" out "${{ inputs.mode }}" 0 "" "GAME_UE5_1" || echo "[run] exit=$?"
+            echo "=== out tree ==="
+            find out -type f | head -100
+            du -sh out/* 2>/dev/null || true
+          } 2>&1 | tee out/run.log | tail -300
+
+      - name: Summarize (${{ matrix.lodmode }})
+        if: always()
+        run: |
+          {
+            echo "### lodmode = ${{ matrix.lodmode }}"
+            echo '--- [lod]/[lodscan] ---'
+            grep -aE "^\[lod" out/run.log | head -40 || true
+            echo '--- [lodscan] hits ---'
+            grep -a "lodscan" out/run.log | head -20 || true
+            echo '--- static totals ---'
+            grep -aE "\[static\]|total=|ok=|fail=" out/run.log | head -30 || true
+            echo '--- errors ---'
+            grep -a "Invalid bool value" out/run.log | head -10 || true
+          } | tee out/summary.txt
+
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          TAG="emilia-lod-${{ matrix.lodmode }}-${{ github.run_number }}"
+          mkdir -p pkg
+          cp out/run.log pkg/ 2>/dev/null || true
+          cp out/summary.txt pkg/ 2>/dev/null || true
+          if [ -z "$(ls -A pkg)" ]; then echo nothing; exit 0; fi
+          gh release create "$TAG" --title "Emilia LOD ${{ matrix.lodmode }} #${{ github.run_number }}" \
+            --notes "lodmode=${{ matrix.lodmode }} run=${{ github.run_number }}" || true
+          gh release upload "$TAG" pkg/* --clobber || true
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-lod-${{ matrix.lodmode }}-${{ github.run_number }}
+          path: |
+            out/run.log
+            out/summary.txt
+          if-no-files-found: warn
+          retention-days: 7
