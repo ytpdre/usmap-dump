@@ -154,26 +154,13 @@ jobs:
           if [ "${CHUNK:-0}" -le 0 ]; then
             one 0 "$LIMIT" || echo "[warn] single-run rc=$?"
           else
-            : > out/static-keys.txt
-            echo "[phase1] dump static keys" >> "$LOG"
-            EMI_STATIC_KEYS_DUMP=out/static-keys.txt EMI_OFFSET=0 dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
-              input/paks "${MAPPING}" out "$MODE" 0 "$FILTER" "$GAME" >> "$LOG" 2>&1
-            rc1=$?
-            TOTAL=$(wc -l < out/static-keys.txt 2>/dev/null || echo 0)
-            echo "[phase1-end] rc=$rc1 keys=$TOTAL"
-            off=0
-            while [ "$off" -lt "$TOTAL" ]; do
-              echo "[chunk-start] keyoff=$off chunk=$CHUNK" >> "$LOG"
-              EMI_STATIC_KEYS_FILE=out/static-keys.txt EMI_KEY_OFFSET="$off" EMI_CHUNK="$CHUNK" EMI_OFFSET=0 \
-                dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
-                input/paks "${MAPPING}" out "$MODE" 0 "$FILTER" "$GAME" >> "$LOG" 2>&1
-              rc=$?
-              line=$(grep -a '^\[static\] total=' "$LOG" | tail -1 || true)
-              mem=$(free -m | awk '/Mem:/{print $3"/"$2"M"}')
-              echo "[chunk] keyoff=$off rc=$rc :: ${line:-<no-static-tail>} :: mem=$mem"
-              if [ "$rc" -ne 0 ]; then echo "[warn] chunk keyoff=$off rc=$rc"; fi
-              off=$((off+CHUNK))
-            done
+            echo "[stream] start chunk=$CHUNK dop=${EMI_DOP:-2}"
+            EMI_STREAM=1 EMI_OFFSET=0 EMI_CHUNK="$CHUNK" dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+              input/paks "${MAPPING}" out "$MODE" 0 "$FILTER" "$GAME" 2>&1 \
+              | tee -a "$LOG" | grep -a -E '^\[(stream|static|counts|collect|chunk)' | tail -300
+            rc=${PIPESTATUS[0]}
+            echo "[stream] rc=$rc"
+            [ "$rc" -ne 0 ] && echo "[warn] stream rc=$rc"
           fi
           echo "=== out tree ==="
           find out -maxdepth 2 -type f | head -60 || true
