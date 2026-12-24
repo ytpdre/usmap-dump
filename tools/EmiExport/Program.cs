@@ -20,7 +20,7 @@ internal static class Program
         if (withUsmap && File.Exists(UsmapPath))
             p.MappingsContainer = new FileUsmapTypeMappingsProvider(UsmapPath);
         p.Initialize();
-        if (withUsmap) ApplyStructFix(p);
+        ApplyStructFix(p);
         foreach (var mname in new[] { "Mount", "MountVfs" })
         {
             var mi = p.GetType().GetMethod(mname, Type.EmptyTypes);
