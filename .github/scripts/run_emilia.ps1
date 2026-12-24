@@ -1,141 +1,165 @@
-$ErrorActionPreference = 'Continue'
-$Root = if ($args.Count -gt 0 -and $args[0]) { $args[0] } else { 'D:\game' }
-$OutDir = if ($args.Count -gt 1 -and $args[1]) { $args[1] } else { 'D:\out' }
+param([string]$Root = "D:\game", [string]$OutDir = "D:\out")
+
+$ErrorActionPreference = "SilentlyContinue"
+$ProgressPreference = "SilentlyContinue"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-function Log($m) { $s = "[run] $m"; Write-Host $s; Add-Content -Path (Join-Path $OutDir 'run_emilia.log') -Value $s -ErrorAction SilentlyContinue }
+$log = Join-Path $OutDir "run_emilia.log"
+if (Test-Path $log) { Remove-Item $log -Force }
 
-$ship = Get-ChildItem $Root -Recurse -Filter 'UnrealGame-Win64-Shipping.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $ship) { Log 'FAILED: UnrealGame-Win64-Shipping.exe not found'; exit 0 }
-$bin = $ship.DirectoryName
-$root = Split-Path (Split-Path (Split-Path $ship.FullName))
-Log "ship=$($ship.FullName)"
-Log "root=$root"
-Log "files=$((Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue).Count)"
+function Log([string]$m) {
+  $s = "[run] $m"
+  Write-Host $s
+  Add-Content -Path $log -Value $s -Encoding UTF8
+}
 
-$cands = Get-ChildItem $root -Filter '*.exe' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'Shipping|Crash|Prereq|Uninstall|Bootstrap' }
-foreach ($c in $cands) { Log "exe-cand $($c.FullName) $([int]($c.Length/1MB))MB" }
-$launcher = ($cands | Sort-Object -Property Length -Descending | Select-Object -First 1)
-if ($launcher) { $launcher = $launcher.FullName } else { $launcher = $ship.FullName }
-Log "launcher=$launcher"
+Log "root=$Root"
+Log ("dll=" + (Get-Item "D:\dumper\Dumper-7.dll").Length)
 
-$projDir = Join-Path $root 'EmiliasPLAYROOM'
-$saved = Join-Path $projDir 'Saved\Logs'
-New-Item -ItemType Directory -Force -Path $saved | Out-Null
-$proj = Join-Path $projDir 'EmiliasPLAYROOM.uproject'
-'{"FileVersion":3,"EngineAssociation":"5.1","Category":"","Description":""}' | Out-File -Encoding ascii $proj
+# ---------- 1. 目录结构诊断 ----------
+Log "===== DIR TREE ====="
+Get-ChildItem $Root -Directory -Recurse -Depth 2 | Select-Object -First 100 | ForEach-Object {
+  Log ("DIR " + $_.FullName.Substring($Root.Length))
+}
+Log "===== EXE LIST ====="
+$exes = Get-ChildItem $Root -Recurse -Filter *.exe | Sort-Object Length -Descending
+foreach ($e in $exes) { Log ("EXE " + $e.FullName.Substring($Root.Length) + " size=" + $e.Length) }
+Log "===== UPROJECT / UCAS ====="
+Get-ChildItem $Root -Recurse -Include *.uproject,*.ucas,*.utoc | Select-Object -First 20 | ForEach-Object { Log ("PKG " + $_.FullName.Substring($Root.Length) + " " + $_.Length) }
 
-$scanDirs = @('C:\Dumper-7', 'D:\dumper', (Join-Path $root 'Dumper-7'), (Join-Path $bin 'Dumper-7'), (Join-Path $root 'Dumper-7\Output'), (Join-Path $root 'Output') )
-foreach ($d in $scanDirs) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+# ---------- 2. 运行库 ----------
+Log "===== PREREQ ====="
+$prereq = Get-ChildItem $Root -Recurse -Filter "UEPrereqSetup_x64.exe" | Select-Object -First 1
+if ($prereq) {
+  Log ("prereq found " + $prereq.FullName)
+  Start-Process -FilePath $prereq.FullName -ArgumentList "/quiet", "/norestart" -Wait -ErrorAction SilentlyContinue
+  Log "prereq exit done"
+} else { Log "prereq NOT found" }
+$choco = "C:\ProgramData\chocolatey\bin\choco.exe"
+if (Test-Path $choco) {
+  Log "choco install vcredist + directx"
+  & $choco install -y vcredist140 --no-progress 2>&1 | Out-Null
+  & $choco install -y directx --no-progress 2>&1 | Out-Null
+  Log "choco done"
+} else { Log "choco missing" }
 
-$prereq = Get-ChildItem $root -Recurse -Filter 'UEPrereqSetup_x64.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($prereq) { Log "prereq=$($prereq.FullName)"; try { Start-Process -FilePath $prereq.FullName -ArgumentList '/quiet','/norestart' -Wait -ErrorAction SilentlyContinue } catch { Log "prereq fail $_" } }
+# ---------- 3. 选 launcher ----------
+$exclude = 'Shipping', 'Crash', 'Prereq', 'Uninstall', 'Bootstrap', 'Setup', 'UnityCrash'
+$cands = $exes | Where-Object { $n = $_.Name; -not ($exclude | Where-Object { $n -like "*$_*" }) }
+$launcher = ($cands | Where-Object { $_.Name -like "*PLAYROOM*" } | Select-Object -First 1)
+if (-not $launcher) { $launcher = ($cands | Select-Object -First 1) }
+$shipping = $exes | Where-Object { $_.Name -like "*Shipping*" } | Select-Object -First 1
+Log ("launcher=" + $(if ($launcher) { $launcher.FullName } else { "none" }))
+Log ("shipping=" + $(if ($shipping) { $shipping.FullName } else { "none" }))
 
-Get-Process -Name 'UnrealGame-Win64-Shipping','EmiliasPLAYROOM' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 3
+# ---------- 4. uproject ----------
+$up = Get-ChildItem $Root -Recurse -Filter *.uproject | Select-Object -First 1
+$upPath = if ($up) { $up.FullName } else { "" }
+if (-not $upPath -and $shipping) {
+  $gdir = Split-Path (Split-Path (Split-Path (Split-Path $shipping.FullName)))
+  $upPath = Join-Path $gdir "EmiliasPLAYROOM.uproject"
+  if (-not (Test-Path $upPath)) { '{"FileVersion":3,"EngineAssociation":"5.1","Category":"","Description":""}' | Set-Content -Path $upPath -Encoding ASCII }
+}
+Log "uproject=$upPath"
+
+# ---------- 5. 输出目录 ----------
+$scan = @("C:\Dumper-7", "D:\dumper", (Join-Path $Root "Dumper-7"), (Join-Path $Root "Output"))
+foreach ($s in $scan) { New-Item -ItemType Directory -Force -Path $s | Out-Null }
 
 function Find-Usmap {
-  $hits = @()
-  foreach ($d in $scanDirs) {
-    if (Test-Path $d) {
-      $hits += Get-ChildItem $d -Recurse -Filter '*.usmap' -ErrorAction SilentlyContinue
-    }
-  }
-  $hits += Get-ChildItem $root -Recurse -Filter '*.usmap' -ErrorAction SilentlyContinue
-  return ($hits | Sort-Object -Property Length -Descending | Select-Object -First 1)
+  $u = Get-ChildItem $scan, $Root -Recurse -Filter *.usmap | Sort-Object Length -Descending | Select-Object -First 1
+  if ($u) { return $u.FullName } else { return $null }
 }
 
-function Try-Dump([string]$label, [string]$exe, [string[]]$eargs, [int]$maxWait, [string]$targetExe) {
-  Log "######## START $label exe=$exe args=$($eargs -join ' ')"
-  Get-ChildItem $saved -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-  $lp = $null
-  try { $lp = Start-Process -FilePath $exe -ArgumentList $eargs -WorkingDirectory (Split-Path $exe) -PassThru } catch { Log "start-fail $_"; return $null }
-  Log "launcher pid=$($lp.Id)"
-  $enginePid = 0
-  for ($i = 0; $i -lt $maxWait; $i += 5) {
-    Start-Sleep -Seconds 5
-    $q = Get-CimInstance Win32_Process -Filter "Name='$targetExe'" -ErrorAction SilentlyContinue
-    if ($q) {
-      $p = Get-Process -Id ($q | Select-Object -First 1).ProcessId -ErrorAction SilentlyContinue
-      if ($p) {
-        $ws = [int]($p.WorkingSet64/1MB)
-        Log "[$i] engine pid=$($p.Id) ws=${ws}MB"
-        if ($ws -ge 400) { $enginePid = $p.Id; break }
-      }
+function Dump-GameLogs([string]$tag) {
+  $logs = Get-ChildItem $Root -Recurse -Filter *.log | Where-Object { $_.FullName -match 'Saved\\Logs' } | Sort-Object LastWriteTime -Descending | Select-Object -First 2
+  foreach ($l in $logs) {
+    Log ("GAMELOG " + $l.FullName + " bytes=" + $l.Length)
+    Get-Content $l.FullName -Tail 45 -ErrorAction SilentlyContinue | ForEach-Object { Log ("  | " + $_) }
+  }
+  if (-not $logs) { Log ("GAMELOG none for " + $tag) }
+}
+
+function Try-Dump([string]$tag, [string]$exe, [string]$args_) {
+  Log ("######## START " + $tag + " exe=" + $exe + " args=" + $args_)
+  if (-not $exe) { Log "ABORT: no exe"; return $null }
+  Get-Process | Where-Object { $_.ProcessName -like "*Unreal*" -or $_.ProcessName -like "*Emilia*" -or $_.ProcessName -like "*PLAYROOM*" } | Stop-Process -Force
+  Start-Sleep -Seconds 2
+  $wd = Split-Path $exe
+  $p = Start-Process -FilePath $exe -ArgumentList $args_ -WorkingDirectory $wd -PassThru
+  Log ("launcher pid=" + $p.Id)
+  $ok = $false
+  for ($i = 0; $i -lt 30; $i++) {
+    Start-Sleep -Seconds 2
+    $eng = Get-Process | Where-Object { $_.ProcessName -like "*Unreal*" -and $_.Id -ne $p.Id }
+    $alive = (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)
+    if ($eng) {
+      $mem = [math]::Round(($eng | Measure-Object WorkingSet64 -Sum).Sum / 1MB)
+      Log ("[$i] engine pid=" + ($eng.Id -join ',') + " mem=" + $mem + "MB")
+      if ($mem -ge 400) { $ok = $true; break }
+    } elseif (-not $alive) {
+      Log ("[$i] launcher exited code=" + $p.ExitCode + " no engine")
+      break
     } else {
-      if (-not (Get-Process -Id $lp.Id -ErrorAction SilentlyContinue)) { Log "[$i] launcher+engine gone"; break }
-      if ($i % 20 -eq 0) { Log "[$i] waiting engine" }
+      Log ("[$i] launcher alive mem=" + [math]::Round($p.WorkingSet64 / 1MB) + "MB")
     }
   }
-  if ($enginePid -eq 0) {
-    Log "ABORT: engine never reached 400MB ($label)"
-    $lg = Get-ChildItem $saved -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($lg) { Log "LOG $($lg.Name) $($lg.Length)"; Get-Content $lg.FullName -Tail 40 | ForEach-Object { Log "  $_" } }
-    Get-CimInstance Win32_Process -Filter "ParentProcessId=$($lp.Id)" -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue
-    Get-Process -Name 'UnrealGame-Win64-Shipping' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  if (-not $ok) {
+    Log ("ABORT: engine not ready (" + $tag + ")")
+    Dump-GameLogs $tag
+    Get-Process | Where-Object { $_.ProcessName -like "*Unreal*" -or $_.ProcessName -like "*Emilia*" -or $_.ProcessName -like "*PLAYROOM*" } | Stop-Process -Force
     return $null
   }
-  Log "engine ready pid=$enginePid, settle 60s"
+  Log "engine ready, wait 60s"
   Start-Sleep -Seconds 60
+  Dump-GameLogs ($tag + "-pre")
 
-  $env:TARGET_EXE = $targetExe
-  Log "injecting into $targetExe"
-  try {
-    python .github/scripts/inject_emilia.py *>&1 | ForEach-Object { Log "  inject: $_" }
-  } catch { Log "inject-ex $($_.Exception.Message)" }
+  $env:TARGET_EXE = Split-Path $exe -Leaf
+  Log ("inject target=" + $env:TARGET_EXE)
+  & python .github/scripts/inject_emilia.py 2>&1 | ForEach-Object { Log ("  inj| " + $_) }
 
-  $ws2 = New-Object -ComObject WScript.Shell
-  $found = $null
   for ($r = 0; $r -lt 25; $r++) {
     Start-Sleep -Seconds 12
-    $p = Get-Process -Id $enginePid -ErrorAction SilentlyContinue
-    if (-not $p) { Log "[$r] engine exited -> dump phase"; }
-    $found = Find-Usmap
-    if ($found) { Log "[$r] USMAP FOUND $($found.FullName) $($found.Length)"; break }
-    $mods = @()
-    if ($p) { try { $mods = @($p.Modules | ForEach-Object { $_.ModuleName }) } catch {} }
-    Log "[$r] alive=$([bool]$p) dumperLoaded=$([bool]($mods | Where-Object { $_ -like 'Dumper*' })) ws=$([int](($p.WorkingSet64)/1MB))MB"
-    $keys = @('{INSERT}', '{F2}', '{END}', '{HOME}', '{ENTER}', ' ', '{F1}', '{F11}')
-    $key = $keys[$r % $keys.Count]
-    foreach ($tk in @('EmiliasPLAYROOM','UnrealGame','Dumper')) {
-      try { if ($ws2.AppActivate($tk)) { break } } catch {}
-    }
-    try { $ws2.SendKeys($key) } catch { Log "sendkeys fail $_" }
-    Log "  sent $key"
-    foreach ($d in $scanDirs) { if (Test-Path $d) { Get-ChildItem $d -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 3 | ForEach-Object { Log "  outcand $($_.FullName) $($_.Length)" } } }
+    $um = Find-Usmap
+    if ($um) { Log ("FOUND usmap " + $um); break }
+    $mods = Get-Process | Where-Object { $_.ProcessName -like "*Unreal*" } | ForEach-Object { $_.Modules | Where-Object { $_.ModuleName -like "*Dumper*" } | ForEach-Object { $_.ModuleName } }
+    Log ("[$r] dumper_mods=" + ($mods -join ',') + " usmap=none")
+    try {
+      Add-Type -AssemblyName System.Windows.Forms
+      [System.Windows.Forms.SendKeys]::SendWait("{INSERT}")
+    } catch { }
   }
-  if (-not $found) { $found = Find-Usmap }
-  $lg2 = Get-ChildItem $saved -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-  if ($lg2) { Log "LOG2 $($lg2.Name) $($lg2.Length)"; Get-Content $lg2.FullName -Tail 30 | ForEach-Object { Log "  $_" } }
-  try { Stop-Process -Id $enginePid -Force -ErrorAction SilentlyContinue } catch {}
-  Get-Process -Name 'UnrealGame-Win64-Shipping' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-  Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue
-  return $found
+  $um = Find-Usmap
+  Dump-GameLogs ($tag + "-post")
+  Get-Process | Where-Object { $_.ProcessName -like "*Unreal*" -or $_.ProcessName -like "*Emilia*" -or $_.ProcessName -like "*PLAYROOM*" } | Stop-Process -Force
+  return $um
 }
 
-$target = 'UnrealGame-Win64-Shipping.exe'
-$res = Try-Dump 'nullrhi-launcher' $launcher @('-unattended','-nosound','-nosplash','-nullrhi','-log') 90 $target
-if (-not $res) { $res = Try-Dump 'windowed-launcher' $launcher @('-unattended','-nosound','-nosplash','-windowed','-d3d11','-ResX=640','-ResY=480','-log') 90 $target }
-if (-not $res) { $res = Try-Dump 'shipping-direct' $ship.FullName @($proj,'-unattended','-nosound','-nosplash','-windowed','-d3d11','-ResX=640','-ResY=480','-log') 90 $target }
+$found = $null
+$attempts = @()
+if ($launcher) {
+  $attempts += @{ tag = "launcher-nullrhi"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -nullrhi -log" }
+  $attempts += @{ tag = "launcher-windowed"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -windowed -d3d11 -ResX=640 -ResY=480 -log" }
+}
+if ($shipping) {
+  $attempts += @{ tag = "shipping-windowed"; exe = $shipping.FullName; a = "-unattended -nosound -nosplash -windowed -d3d11 -ResX=640 -ResY=480 -log" }
+  if ($upPath) { $attempts += @{ tag = "shipping-project"; exe = $shipping.FullName; a = ("`"$upPath`" -unattended -nosound -nosplash -windowed -d3d11 -ResX=640 -ResY=480 -log") } }
+}
 
-if ($res) {
-  Log "RESULT usmap=$($res.FullName) size=$($res.Length)"
-  Copy-Item $res.FullName (Join-Path $OutDir ("Mappings_" + $res.Name)) -Force
-  $all = Get-ChildItem $scanDirs -Recurse -File -ErrorAction SilentlyContinue
-  Log "output-files=$($all.Count) usmap=$(($all | Where-Object { $_.Extension -eq '.usmap' }).Count) hpp=$(($all | Where-Object { $_.Extension -eq '.hpp' }).Count)"
-  $stage = 'D:\stage'
+foreach ($at in $attempts) {
+  $found = Try-Dump $at.tag $at.exe $at.a
+  if ($found) { break }
+}
+
+if ($found) {
+  $dest = Join-Path $OutDir ("Mappings_" + (Split-Path $found -Leaf))
+  Copy-Item $found $dest -Force
+  Log ("OK usmap=" + $found + " -> " + $dest + " size=" + (Get-Item $dest).Length)
+  $stage = "D:\stage\d7"
   New-Item -ItemType Directory -Force -Path $stage | Out-Null
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $zip = Join-Path $stage 'Dumper7_Output.zip'
-  if (Test-Path $zip) { Remove-Item $zip -Force }
-  $tmp = Join-Path $stage 'd7'
-  New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-  foreach ($d in $scanDirs) { if (Test-Path $d) { Copy-Item (Join-Path $d '*') $tmp -Recurse -Force -ErrorAction SilentlyContinue } }
-  [System.IO.Compression.ZipFile]::CreateFromDirectory($tmp, $zip)
-  Log "zip=$zip size=$((Get-Item $zip).Length)"
+  Copy-Item "$scan\*" $stage -Recurse -Force
+  Compress-Archive -Path "$stage\*" -DestinationPath "D:\stage\Dumper7_Output.zip" -Force
+  Log ("zip=" + (Get-Item "D:\stage\Dumper7_Output.zip").Length)
 } else {
-  Log 'FAILED: no usmap produced'
-  $all = Get-ChildItem $scanDirs -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 60
-  foreach ($f in $all) { Log "leftover $($f.FullName) $($f.Length)" }
+  Log "FAILED: no usmap produced"
+  Get-ChildItem $scan, $Root -Recurse -Filter *.usmap | Select-Object -First 10 | ForEach-Object { Log ("leftover " + $_.FullName + " " + $_.Length) }
 }
-Log 'DONE'

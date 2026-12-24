@@ -132,8 +132,6 @@ jobs:
         with:
           name: emilia-dyn-${{ github.run_number }}
           path: |
-            D:/out/run_emilia.log
-            D:/out/Mappings_*.usmap
-            D:/stage/Dumper7_Output.zip
+            pkg/**
           if-no-files-found: warn
           retention-days: 7
