@@ -557,9 +557,18 @@ internal static class Program
                 catch (Exception ex) { Console.WriteLine($"[sw] {swObj.Name} ERR {ex.GetType().Name}"); }
             }
         }
+        var emiOffset = int.TryParse(Environment.GetEnvironmentVariable("EMI_OFFSET"), out var _emiOff) ? Math.Max(0, _emiOff) : 0;
+        var emiDop = (int.TryParse(Environment.GetEnvironmentVariable("EMI_DOP"), out var _emiDop) && _emiDop > 0) ? _emiDop : 4;
+        Console.WriteLine($"[cfg] emiOffset={emiOffset} emiDop={emiDop}");
+        if (emiOffset > 0 && wantStatic && statics.Count > 0)
+        {
+            var all = statics.Count;
+            statics = statics.Skip(emiOffset).ToList();
+            Console.WriteLine($"[slice] static all={all} offset={emiOffset} remaining={statics.Count}");
+        }
         if (wantStatic && statics.Count > 0)
         {
-            var r3 = Extra.ExportMeshes(statics, Path.Combine(outDir, "static"), "static", limit, 4);
+            var r3 = Extra.ExportMeshes(statics, Path.Combine(outDir, "static"), "static", limit, emiDop);
             DumpResults(r3, "static");
         }
         if (wantSound) Extra.ExportSoundsStrong(sounds, outDir);
