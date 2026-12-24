@@ -71,23 +71,28 @@ jobs:
 
       - name: Fetch PC paks
         run: |
-          set -euo pipefail
+          set -uo pipefail
           TAG="${{ inputs.tag }}"
           mkdir -p input/paks
           OUT=input/paks/EmiliasPLAYROOM-Windows.ucas
           : > "$OUT"
-          for i in $(seq -f "%03g" 0 46); do
-            ok=0
-            for attempt in 1 2 3; do
-              if curl -fsSL --max-time 900 -o /tmp/part.bin "$BASE_URL/$TAG/ucas.part$i"; then ok=1; break; fi
-              echo "retry $i attempt $attempt"; sleep 5
+          fetch() {
+            local url="$1" dest="$2"
+            for a in 1 2 3 4 5; do
+              if curl -fsSL --max-time 1200 -o "$dest" "$url"; then return 0; fi
+              echo "retry $url ($a)"; sleep $((a * 8))
             done
-            if [ "$ok" != "1" ] || [ ! -s /tmp/part.bin ]; then echo "MISSING part $i"; exit 1; fi
+            return 1
+          }
+          for i in $(seq -f "%03g" 0 46); do
+            if ! fetch "$BASE_URL/$TAG/ucas.part$i" /tmp/part.bin || [ ! -s /tmp/part.bin ]; then
+              echo "MISSING part $i"; exit 1
+            fi
             cat /tmp/part.bin >> "$OUT"
             rm -f /tmp/part.bin
           done
           for f in EmiliasPLAYROOM-Windows.utoc EmiliasPLAYROOM-Windows.pak global.ucas global.utoc; do
-            curl -fsSL --retry 3 -o "input/paks/$f" "$BASE_URL/$TAG/$f"
+            fetch "$BASE_URL/$TAG/$f" "input/paks/$f" || { echo "MISSING $f"; exit 1; }
           done
           ls -l input/paks | head
 
@@ -103,6 +108,7 @@ jobs:
           U="${{ inputs.usmap }}"
           export SM_FORCE_COOKED="1"
           export EMI_STRUCTFIX="1"
+          export EMI_RD_DUMP="1"
           export EMI_LOD_MODE="${{ matrix.lodmode }}"
           echo "[mode] EMI_LOD_MODE=$EMI_LOD_MODE"
           {
