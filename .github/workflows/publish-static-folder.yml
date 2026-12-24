@@ -1,0 +1,219 @@
+name: Publish StaticMesh Folder To Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag holding the static export parts"
+        required: false
+        default: "emilia-extra-static-62"
+      folder:
+        description: "Sub folder name under the existing site"
+        required: false
+        default: "static62"
+      mirror_existing:
+        description: "Restore current live site before adding the folder (1/0)"
+        required: false
+        default: "1"
+      dry_run:
+        description: "Only measure sizes, do not deploy (1/0)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: publish-static-folder
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aria2 python3 >/dev/null
+          df -h /
+
+      - name: Fetch static export parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p dl new
+          gh release download "$TAG" --pattern '*.tar.gz.part*' --dir dl --clobber
+          gh release download "$TAG" --pattern 'SHA256SUMS.txt' --dir dl --clobber || true
+          ls -l dl
+          cat dl/*.tar.gz.part* > all.tar.gz
+          ls -l all.tar.gz
+          tar tzf all.tar.gz | head -5
+          tar xzf all.tar.gz -C new
+          echo "--- extracted layout"
+          ls new | head
+          find new -name '*.glb' | wc -l
+          du -sh new
+
+      - name: Normalize new tree
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          root = pathlib.Path('new')
+          statics = list(root.rglob('static')) + list(root.rglob('out'))
+          src = None
+          for c in statics:
+              if c.is_dir() and list(c.rglob('*.glb')):
+                  src = c
+                  break
+          if src is None:
+              cands = [p.parent for p in root.rglob('*.glb')]
+              src = pathlib.Path(os.path.commonpath([str(c) for c in cands])) if cands else root
+          print('glb source dir:', src)
+          dst = pathlib.Path('stage_new')
+          dst.mkdir(exist_ok=True)
+          n = 0
+          for p in src.rglob('*.glb'):
+              q = dst / p.relative_to(src)
+              q.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(p, q)
+              n += 1
+          print('copied glb:', n)
+          PY
+          find stage_new -name '*.glb' | wc -l
+          du -sh stage_new
+
+      - name: Restore current live site
+        if: inputs.mirror_existing == '1'
+        run: |
+          mkdir -p site
+          python3 - <<'PY'
+          import json, pathlib, urllib.request, concurrent.futures, sys, time
+          BASE = 'https://ytpdre.github.io/usmap-dump/'
+          def get(url, tries=5):
+              last = None
+              for i in range(tries):
+                  try:
+                      with urllib.request.urlopen(url, timeout=60) as r:
+                          return r.read()
+                  except Exception as e:
+                      last = e
+                      time.sleep(2 + 3 * i)
+              raise last
+          man = json.loads(get(BASE + 'manifest.json'))
+          pathlib.Path('site').mkdir(exist_ok=True)
+          pathlib.Path('live_manifest.json').write_bytes(get(BASE + 'manifest.json'))
+          pathlib.Path('site/manifest.json').write_bytes(open('live_manifest.json','rb').read())
+          pathlib.Path('site/index.html').write_bytes(get(BASE))
+          prefix = man.get('glb_prefix') or 'glb'
+          rels = [x['out'] for x in man.get('meshes', [])] + [x['out'] for x in man.get('anims', [])]
+          print('live glb count:', len(rels))
+          def fetch(rel):
+              url = BASE + prefix + '/' + rel
+              dst = pathlib.Path('site') / prefix / rel
+              if dst.exists() and dst.stat().st_size:
+                  return dst.stat().st_size
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              data = get(url)
+              dst.write_bytes(data)
+              return len(data)
+          total = 0
+          fails = []
+          with concurrent.futures.ThreadPoolExecutor(24) as ex:
+              futs = {ex.submit(fetch, r): r for r in rels}
+              for f in concurrent.futures.as_completed(futs):
+                  try:
+                      total += f.result()
+                  except Exception as e:
+                      fails.append((futs[f], str(e)))
+          print('live glb bytes MB:', round(total/1e6, 1), 'fails:', len(fails))
+          for r, e in fails[:10]:
+              print('FAIL', r, e)
+          if fails:
+              sys.exit('mirror incomplete: %d files failed' % len(fails))
+          PY
+          du -sh site
+
+      - name: Compose site
+        run: |
+          mkdir -p site/${{ inputs.folder }}
+          cp -r stage_new/. site/${{ inputs.folder }}/
+          touch site/.nojekyll
+          python3 - <<'PY'
+          import json, pathlib, hashlib
+          folder = pathlib.Path('site/${{ inputs.folder }}')
+          rows = []
+          for p in sorted(folder.rglob('*.glb')):
+              rel = p.relative_to(folder).as_posix()
+              rows.append({'path': rel, 'bytes': p.stat().st_size,
+                           'title': p.stem, 'group': rel.split('/')[0] if '/' in rel else '_'})
+          (folder / 'index.json').write_text(json.dumps({'count': len(rows), 'meshes': rows}, ensure_ascii=False, indent=1), encoding='utf-8')
+          print('indexed', len(rows))
+          html = """<!DOCTYPE html>
+          <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>__TITLE__ — 静态网格</title>
+          <script type="module" src="https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js"></script>
+          <style>
+          :root{--bg:#15171b;--panel:#1d2026;--line:#31363f;--fg:#e6e9ef;--dim:#9aa3b2;--acc:#5aa9ff}
+          *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans CJK SC",sans-serif}
+          #wrap{display:flex;height:100%;overflow:hidden}
+          #side{width:300px;border-right:1px solid var(--line);display:flex;flex-direction:column}
+          #q{width:100%;padding:8px 10px;background:var(--panel);border:0;border-bottom:1px solid var(--line);color:var(--fg);outline:0}
+          #list{flex:1;overflow:auto}
+          .item{padding:6px 10px;cursor:pointer;border-bottom:1px solid #23272f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+          .item:hover{background:#23272f;color:var(--fg)}.item.on{background:#26313d;color:#fff}
+          #main{flex:1;display:flex;flex-direction:column;min-width:0}
+          #bar{padding:6px 10px;border-bottom:1px solid var(--line);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+          model-viewer{flex:1;background:#0f1114;width:100%;height:100%}
+          </style></head><body><div id="wrap">
+          <div id="side"><input id="q" placeholder="搜索 __COUNT__ 个网格"><div id="list"></div></div>
+          <div id="main"><div id="bar">请选择网格</div><model-viewer id="mv" camera-controls auto-rotate shadow-intensity="1" exposure="1"></model-viewer></div>
+          </div><script>
+          let data=[];const list=document.getElementById('list'),mv=document.getElementById('mv'),bar=document.getElementById('bar');
+          fetch('index.json').then(r=>r.json()).then(j=>{data=j.meshes;render(data)});
+          function kb(n){return n>1048576?(n/1048576).toFixed(1)+' MB':(n/1024).toFixed(0)+' KB'}
+          function render(rows){list.innerHTML='';const f=document.createDocumentFragment();
+            rows.forEach(r=>{const d=document.createElement('div');d.className='item';d.textContent=r.title+'  ·  '+kb(r.bytes);
+              d.onclick=()=>{[...list.children].forEach(c=>c.classList.remove('on'));d.classList.add('on');
+                mv.src=r.path;bar.textContent=r.path;};f.appendChild(d)});list.appendChild(f)}
+          document.getElementById('q').oninput=e=>{const k=e.target.value.toLowerCase();render(data.filter(x=>x.path.toLowerCase().includes(k)))};
+          </script></body></html>"""
+          html = html.replace('__TITLE__', '${{ inputs.folder }}').replace('__COUNT__', str(len(rows)))
+          (folder / 'index.html').write_text(html, encoding='utf-8')
+          PY
+          find site -name '*.glb' | wc -l
+          du -sb site | awk '{printf "site bytes=%d (%.2f GB)\n", $1, $1/1e9}'
+          du -sh site site/${{ inputs.folder }}
+
+      - name: Size report
+        run: |
+          SZ=$(du -sb site | awk '{print $1}')
+          echo "total=$SZ" >> $GITHUB_ENV
+          echo "site total bytes: $SZ"
+          if [ "$SZ" -gt 1000000000 ]; then echo "::warning::site exceeds 1GB GitHub Pages limit"; fi
+
+      - uses: actions/upload-pages-artifact@v3
+        if: inputs.dry_run != '1'
+        with:
+          path: site
+          retention-days: 7
+
+  deploy:
+    needs: build
+    if: inputs.dry_run != '1'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.dep.outputs.page_url }}
+    steps:
+      - id: dep
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - run: |
+          echo "page_url=${{ steps.dep.outputs.page_url }}"
+          echo "status=${{ steps.dep.outcome }}"
