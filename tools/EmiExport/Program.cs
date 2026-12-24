@@ -428,7 +428,7 @@ internal static class Program
                 if (key == null) { Console.WriteLine("[raw-miss] " + w); continue; }
                 Console.WriteLine("[raw-hit] " + key);
                 var baseName = Path.GetFileName(key);
-                var done = false;
+                var rawDone = false;
                 foreach (var m in methods)
                 {
                     var ps = m.GetParameters();
@@ -446,13 +446,13 @@ internal static class Program
                                 File.WriteAllBytes(f, bytes);
                                 Console.WriteLine("[raw-out] " + f + " " + bytes.Length);
                             }
-                            done = true;
+                            rawDone = true;
                             break;
                         }
                     }
                     catch (Exception ex) { Console.WriteLine("[raw-err] " + m.Name + " " + ex.GetType().Name + ": " + (ex.InnerException ?? ex).Message); }
                 }
-                if (!done) Console.WriteLine("[raw-fail] " + key);
+                if (!rawDone) Console.WriteLine("[raw-fail] " + key);
             }
             Console.WriteLine("[done] mode=rawdump");
             return 0;
