@@ -485,7 +485,7 @@ internal static class Program
             if (!string.IsNullOrEmpty(filter) && k.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
             try
             {
-                var _exps = provider.LoadPackage(k).GetExports();
+                var _exps = provider.LoadPackage(k).GetExports().ToArray();
                 for (int _ei = 0; _ei < _exps.Length; _ei++)
                 {
                     var ex = _exps[_ei];
@@ -534,7 +534,7 @@ internal static class Program
                 if (_pp.Length < 2) continue;
                 try
                 {
-                    var _e = provider.LoadPackage(_pp[0]).GetExports();
+                    var _e = provider.LoadPackage(_pp[0]).GetExports().ToArray();
                     var _ix = int.Parse(_pp[1]);
                     if (_ix < _e.Length && _e[_ix] is CUE4Parse.UE4.Assets.Exports.StaticMesh.UStaticMesh _m) statics.Add(_m);
                 }
