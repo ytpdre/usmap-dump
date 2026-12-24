@@ -13,6 +13,16 @@ function Log([string]$m) {
 }
 
 Log "root=$Root"
+$cnDir = Get-ChildItem $Root -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '[^\x00-\x7F]' } | Select-Object -First 1
+if ($cnDir) {
+  $asciiRoot = "D:\G"
+  if (Test-Path $asciiRoot) { Remove-Item $asciiRoot -Recurse -Force -ErrorAction SilentlyContinue }
+  try {
+    Move-Item $cnDir.FullName $asciiRoot -Force -ErrorAction Stop
+    Log ("moved non-ascii dir -> " + $asciiRoot)
+    $Root = $asciiRoot
+  } catch { Log ("move failed: " + $_.Exception.Message) }
+}
 Log ("dll=" + (Get-Item "D:\dumper\Dumper-7.dll").Length)
 
 # ---------- 1. 目录结构诊断 ----------
@@ -72,7 +82,10 @@ function Find-Usmap {
 }
 
 function Dump-GameLogs([string]$tag) {
-  $logs = Get-ChildItem $Root -Recurse -Filter *.log | Sort-Object LastWriteTime -Descending | Select-Object -First 3
+  $logs = @()
+  if (Test-Path 'D:\G\game.log') { $logs += Get-Item 'D:\G\game.log' }
+  $logs += (Get-ChildItem $Root -Recurse -Filter *.log -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'Prohibit.log' } | Sort-Object LastWriteTime -Descending | Select-Object -First 2)
+  $logs = @($logs | Select-Object -First 3)
   foreach ($l in $logs) {
     Log ("GAMELOG " + $l.FullName + " bytes=" + $l.Length)
     Get-Content $l.FullName -Tail 45 -ErrorAction SilentlyContinue | ForEach-Object { Log ("  | " + $_) }
@@ -149,8 +162,8 @@ function Try-Dump([string]$tag, [string]$exe, [string]$args_) {
 $found = $null
 $attempts = @()
 if ($launcher) {
-  $attempts += @{ tag = "launcher-windowed"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -windowed -d3d11 -ResX=800 -ResY=600 -log" }
-  $attempts += @{ tag = "launcher-nullrhi"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -nullrhi -log" }
+  $attempts += @{ tag = "launcher-windowed"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -windowed -d3d11 -nohmd -ResX=800 -ResY=600 -log -abslog=D:\G\game.log" }
+  $attempts += @{ tag = "launcher-nullrhi"; exe = $launcher.FullName; a = "-unattended -nosound -nosplash -nullrhi -nohmd -log -abslog=D:\G\game.log" }
 }
 if ($shipping) {
   $attempts += @{ tag = "shipping-windowed"; exe = $shipping.FullName; a = "-unattended -nosound -nosplash -windowed -d3d11 -ResX=640 -ResY=480 -log" }
