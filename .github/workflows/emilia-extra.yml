@@ -26,7 +26,7 @@ on:
       usmap:
         description: "real usmap url from Dumper-7 run, empty = bundled MyProject usmap"
         required: false
-        default: "https://github.com/ytpdre/usmap-dump/releases/download/emilia-dyn-7/5.0.3-20979098+++UE5+Release-5.0-EmiliasPLAYROOM.usmap"
+        default: "https://github.com/ytpdre/usmap-dump/releases/download/emilia-dyn-7/5.0.3-20979098%2B%2B%2BUE5%2BRelease-5.0-EmiliasPLAYROOM.usmap"
 
 permissions:
   contents: write
@@ -67,19 +67,23 @@ jobs:
 
       - name: Fetch real usmap
         run: |
-          set -euo pipefail
+          set -eo pipefail
+          M=cue4/Mappings/MyProject-5.0.0-16433597.usmap
           U="${{ inputs.usmap }}"
           if [ -n "$U" ]; then
-            curl -fsSL --compressed --retry 3 -o cue4/Mappings/real.usmap "$U"
-            echo "usmap size=$(stat -c%s cue4/Mappings/real.usmap)"
-            if [ -n "${USMAP_SHA:-}" ]; then
-              echo "$USMAP_SHA  cue4/Mappings/real.usmap" | sha256sum -c - || echo "USMAP SHA MISMATCH"
+            if curl -fsSL --compressed --retry 3 --retry-all-errors -o cue4/Mappings/real.usmap "$U"; then
+              echo "usmap size=$(stat -c%s cue4/Mappings/real.usmap)"
+              if [ -n "${USMAP_SHA:-}" ]; then
+                echo "$USMAP_SHA  cue4/Mappings/real.usmap" | sha256sum -c - || echo "USMAP SHA MISMATCH"
+              fi
+              M=cue4/Mappings/real.usmap
+            else
+              echo "usmap download failed, fallback to bundled mapping"
             fi
-            echo "MAPPING=cue4/Mappings/real.usmap" >> "$GITHUB_ENV"
-          else
-            echo "MAPPING=cue4/Mappings/MyProject-5.0.0-16433597.usmap" >> "$GITHUB_ENV"
           fi
-          head -c 16 "$MAPPING" | xxd | head -2
+          echo "MAPPING=$M" >> "$GITHUB_ENV"
+          ls -l "$M"
+          head -c 16 "$M" | xxd
 
       - name: Fetch PC paks
         run: |
