@@ -23,6 +23,10 @@ on:
         description: "atomgit release tag holding the paks"
         required: false
         default: "emilia-paks-20261222"
+      usmap:
+        description: "real usmap url from Dumper-7 run, empty = bundled MyProject usmap"
+        required: false
+        default: "https://github.com/ytpdre/usmap-dump/releases/download/emilia-dyn-7/5.0.3-20979098+++UE5+Release-5.0-EmiliasPLAYROOM.usmap"
 
 permissions:
   contents: write
@@ -33,6 +37,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   BASE_URL: https://atomgit.com/aztcd/motion/releases/download
   UCAS_SHA: 4df75aaa5aec42bae0c4c4522106c75b91bee7a0ae35920521de35bb6eb7c0d3
+  USMAP_SHA: 934ec3e050c7235a8a61167893bc4f00e305f27b8490c113b41174dbe996b69c
 
 jobs:
   extra:
@@ -59,6 +64,22 @@ jobs:
           set -euo pipefail
           git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
           ls cue4/CUE4Parse-Conversion | head
+
+      - name: Fetch real usmap
+        run: |
+          set -euo pipefail
+          U="${{ inputs.usmap }}"
+          if [ -n "$U" ]; then
+            curl -fsSL --compressed --retry 3 -o cue4/Mappings/real.usmap "$U"
+            echo "usmap size=$(stat -c%s cue4/Mappings/real.usmap)"
+            if [ -n "${USMAP_SHA:-}" ]; then
+              echo "$USMAP_SHA  cue4/Mappings/real.usmap" | sha256sum -c - || echo "USMAP SHA MISMATCH"
+            fi
+            echo "MAPPING=cue4/Mappings/real.usmap" >> "$GITHUB_ENV"
+          else
+            echo "MAPPING=cue4/Mappings/MyProject-5.0.0-16433597.usmap" >> "$GITHUB_ENV"
+          fi
+          head -c 16 "$MAPPING" | xxd | head -2
 
       - name: Fetch PC paks
         run: |
@@ -95,7 +116,7 @@ jobs:
           mkdir -p out
           {
             dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
-              input/paks cue4/Mappings/MyProject-5.0.0-16433597.usmap out \
+              input/paks "${MAPPING}" out \
               "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "${{ inputs.game }}"
             echo "=== out tree ==="
             find out -type f | head -300
