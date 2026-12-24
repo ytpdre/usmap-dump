@@ -1,0 +1,139 @@
+name: Emilia Dynamic Usmap (run game + inject Dumper-7)
+
+on:
+  workflow_dispatch:
+    inputs:
+      game_cache:
+        description: "cache key for D:\\game"
+        required: false
+        default: "emilia-game-b12645272-v1"
+      dumper_tag:
+        description: "Dumper-7 release tag (empty=latest)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  PYTHONIOENCODING: "utf-8"
+  PYTHONUTF8: "1"
+  SEVENZIP_PASS: "https://t.me/HYCF001"
+
+jobs:
+  dyn:
+    runs-on: windows-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache game volume
+        id: gc
+        uses: actions/cache@v4
+        with:
+          path: D:\game
+          key: ${{ inputs.game_cache }}
+
+      - name: Fetch game (fetch_tg + merge_tg + 7z)
+        if: steps.gc.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path D:\tg,D:\vol,D:\game | Out-Null
+          Write-Host "=== disk before ==="
+          Get-PSDrive C | Select-Object Used,Free | Format-List | Out-String | Write-Host
+          python .github/scripts/fetch_tg.py D:\tg 2>&1 | Select-Object -Last 6 | Write-Host
+          python .github/scripts/merge_tg.py D:\tg D:\vol 2>&1 | Select-Object -Last 6 | Write-Host
+          if (-not (Test-Path D:\vol\EMI.7z)) { Write-Host "FAILED: EMI.7z missing"; exit 1 }
+          Write-Host "emi7z=$((Get-Item D:\vol\EMI.7z).Length)"
+          & "C:\Program Files\7-Zip\7z.exe" x -y "-p$env:SEVENZIP_PASS" -oD:\game D:\vol\EMI.7z 2>&1 | Select-Object -Last 4 | Write-Host
+          Remove-Item D:\vol\EMI.7z,D:\tg -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host "=== game tree (depth) ==="
+          Get-ChildItem D:\game -Directory | Select-Object Name | Format-Table | Out-String | Write-Host
+          Get-ChildItem D:\game -Recurse -Filter 'UnrealGame-Win64-Shipping.exe' -ErrorAction SilentlyContinue | Select-Object FullName,Length | Format-Table | Out-String | Write-Host
+          exit 0
+
+      - name: Disk report
+        shell: pwsh
+        run: |
+          Get-PSDrive C | Select-Object Used,Free | Format-List | Out-String | Write-Host
+          $s = Get-ChildItem D:\game -Recurse -Filter 'UnrealGame-Win64-Shipping.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          Write-Host "ship=$($s.FullName)"
+          if (-not $s) { Get-ChildItem D:\game -Directory | Select-Object Name | Format-Table | Out-String | Write-Host }
+
+      - name: Install Dumper-7
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path D:\dumper,C:\Dumper-7 | Out-Null
+          $tag = "${{ inputs.dumper_tag }}"
+          $url = if ($tag) { "https://api.github.com/repos/Encryqed/Dumper-7/releases/tags/$tag" } else { "https://api.github.com/repos/Encryqed/Dumper-7/releases/latest" }
+          $rel = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'marvis' }
+          Write-Host "dumper release=$($rel.tag_name)"
+          foreach ($a in $rel.assets) { Write-Host "  asset $($a.name) $($a.size)" }
+          $dll = $rel.assets | Where-Object { $_.name -eq 'Dumper-7.dll' } | Select-Object -First 1
+          if (-not $dll) { $dll = $rel.assets | Where-Object { $_.name -like '*.dll' } | Select-Object -First 1 }
+          if (-not $dll) { Write-Host "FAILED: no dll asset"; exit 1 }
+          Invoke-WebRequest -Uri $dll.browser_download_url -OutFile 'D:\dumper\Dumper-7.dll' -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'marvis' }
+          $pdb = $rel.assets | Where-Object { $_.name -eq 'Dumper-7.pdb' } | Select-Object -First 1
+          if ($pdb) { try { Invoke-WebRequest -Uri $pdb.browser_download_url -OutFile 'D:\dumper\Dumper-7.pdb' -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'marvis' } } catch {} }
+          Get-ChildItem D:\dumper | Select-Object Name,Length | Format-Table | Out-String | Write-Host
+
+      - name: Run game and inject
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          python -c "import sys;print(sys.version)" | Write-Host
+          powershell -ExecutionPolicy Bypass -File .github/scripts/run_emilia.ps1 D:\game D:\out 2>&1 | ForEach-Object { Write-Host $_ }
+          exit 0
+
+      - name: Show result
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Write-Host "=== run_emilia.log (tail 200) ==="
+          if (Test-Path D:\out\run_emilia.log) { Get-Content D:\out\run_emilia.log -Tail 200 | Write-Host }
+          Write-Host "=== usmap search ==="
+          $u = Get-ChildItem C:\Dumper-7,D:\dumper,D:\game -Recurse -Filter '*.usmap' -ErrorAction SilentlyContinue
+          foreach ($f in $u) { Write-Host "USMAP $($f.FullName) $($f.Length)" }
+          Write-Host "=== dumper outputs ==="
+          Get-ChildItem C:\Dumper-7,D:\dumper -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 40 FullName,Length | Format-Table -AutoSize | Out-String | Write-Host
+          exit 0
+
+      - name: Publish
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path pkg | Out-Null
+          Copy-Item D:\out\run_emilia.log pkg\ -Force -ErrorAction SilentlyContinue
+          Copy-Item 'D:\out\Mappings_*.usmap' pkg\ -Force -ErrorAction SilentlyContinue
+          if (Test-Path D:\stage\Dumper7_Output.zip) { Copy-Item D:\stage\Dumper7_Output.zip pkg\ -Force }
+          $u = Get-ChildItem C:\Dumper-7,D:\dumper,D:\game -Recurse -Filter '*.usmap' -ErrorAction SilentlyContinue | Sort-Object Length -Descending
+          if ($u) { Copy-Item $u[0].FullName (Join-Path pkg $u[0].Name) -Force -ErrorAction SilentlyContinue }
+          Write-Host "pkg files:"; Get-ChildItem pkg | Select-Object Name,Length | Format-Table | Out-String | Write-Host
+          if (-not (Get-ChildItem pkg -ErrorAction SilentlyContinue)) { Write-Host 'nothing to publish'; exit 0 }
+          $tag = "emilia-dyn-${{ github.run_number }}"
+          gh release create $tag --title "Emilia Dynamic Usmap #${{ github.run_number }}" --notes "run game + inject Dumper-7; cache=${{ inputs.game_cache }}" 2>&1 | Write-Host
+          Get-ChildItem pkg | ForEach-Object { gh release upload $tag $_.FullName --clobber 2>&1 | Write-Host }
+          exit 0
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emilia-dyn-${{ github.run_number }}
+          path: |
+            D:/out/run_emilia.log
+            D:/out/Mappings_*.usmap
+            D:/stage/Dumper7_Output.zip
+          if-no-files-found: warn
+          retention-days: 7

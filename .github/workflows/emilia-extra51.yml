@@ -22,6 +22,10 @@ on:
       force:
         required: false
         default: "1"
+      structfix:
+        description: "1=inject missing usmap structs"
+        required: false
+        default: "1"
 
 permissions:
   contents: write
@@ -79,6 +83,7 @@ jobs:
           mkdir -p out
           U="${{ inputs.usmap }}"
           export SM_FORCE_COOKED="${{ inputs.force }}"
+          export EMI_STRUCTFIX="${{ inputs.structfix }}"
           {
             echo "=== usmap info ==="
             ls -l "$U"

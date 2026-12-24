@@ -20,6 +20,7 @@ internal static class Program
         if (withUsmap && File.Exists(UsmapPath))
             p.MappingsContainer = new FileUsmapTypeMappingsProvider(UsmapPath);
         p.Initialize();
+        if (withUsmap) ApplyStructFix(p);
         foreach (var mname in new[] { "Mount", "MountVfs" })
         {
             var mi = p.GetType().GetMethod(mname, Type.EmptyTypes);
@@ -27,6 +28,67 @@ internal static class Program
             try { mi.Invoke(p, null); } catch { }
         }
         return p;
+    }
+
+    private static bool StructFixOn => Environment.GetEnvironmentVariable("EMI_STRUCTFIX") == "1";
+    private static bool _fixLogged;
+
+    private static void ApplyStructFix(DefaultFileProvider dp)
+    {
+        try
+        {
+            var mc = dp.MappingsContainer;
+            if (mc == null) { Console.WriteLine("[fix] container=null"); return; }
+            var tm = mc.MappingsForGame;
+            if (tm == null) { Console.WriteLine("[fix] MappingsForGame=null"); return; }
+            var types = tm.Types;
+            if (!_fixLogged)
+            {
+                _fixLogged = true;
+                Console.WriteLine($"[fix] types={types.Count} structfix={StructFixOn}");
+                foreach (var key in new[] { "StaticMesh", "SkeletalMesh" })
+                {
+                    if (!types.TryGetValue(key, out var st)) { Console.WriteLine($"[fix] type {key} MISSING"); continue; }
+                    var props = st.Properties;
+                    Console.WriteLine($"[fix] {key} propCount={st.PropertyCount} mapped={(props == null ? -1 : props.Count)}");
+                    if (props == null) continue;
+                    foreach (var kv in props.OrderBy(k => k.Key))
+                    {
+                        var mt = kv.Value.MappingType;
+                        Console.WriteLine($"[fix] {key}#{kv.Key} {kv.Value.Name} t={mt.Type} st={mt.StructType} in={mt.InnerType?.Type} ins={mt.InnerType?.StructType} arr={kv.Value.ArraySize}");
+                    }
+                }
+            }
+            if (!StructFixOn) return;
+            InjectStruct(tm, "FMeshUVChannelInfo", new (string, string, string, int)[] {
+                ("bInitialized", "BoolProperty", "", 0),
+                ("bOverrideDensities", "BoolProperty", "", 0),
+                ("LocalUVDensities", "FloatProperty", "", 4) });
+            InjectStruct(tm, "FStaticMaterial", new (string, string, string, int)[] {
+                ("MaterialInterface", "ObjectProperty", "", 0),
+                ("MaterialSlotName", "NameProperty", "", 0),
+                ("ImportedMaterialSlotName", "NameProperty", "", 0),
+                ("UVChannelData", "StructProperty", "FMeshUVChannelInfo", 0) });
+        }
+        catch (Exception e) { Console.WriteLine("[fix-err] " + e.GetType().FullName + ": " + e.Message); }
+    }
+
+    private static void InjectStruct(CUE4Parse.MappingsProvider.TypeMappings tm, string name, (string n, string t, string st, int arr)[] props)
+    {
+        try
+        {
+            var types = tm.Types;
+            if (types.ContainsKey(name)) { Console.WriteLine($"[fix] exists {name} (skip)"); return; }
+            var d = new Dictionary<int, CUE4Parse.MappingsProvider.PropertyInfo>();
+            for (var i = 0; i < props.Length; i++)
+            {
+                var pt = new CUE4Parse.MappingsProvider.PropertyType(props[i].t, string.IsNullOrEmpty(props[i].st) ? null : props[i].st);
+                d[i] = new CUE4Parse.MappingsProvider.PropertyInfo(i, props[i].n, pt, props[i].arr > 1 ? props[i].arr : (int?) null);
+            }
+            types[name] = new CUE4Parse.MappingsProvider.Struct(tm, name, null, d, props.Length);
+            Console.WriteLine($"[fix] injected {name} n={props.Length}");
+        }
+        catch (Exception e) { Console.WriteLine($"[fix-inject-err] {name} {e.GetType().Name}: {e.Message}"); }
     }
 
     private static void DumpResults(IReadOnlyList<ExportResult> results, string label)
