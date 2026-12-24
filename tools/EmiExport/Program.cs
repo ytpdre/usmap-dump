@@ -479,6 +479,13 @@ internal static class Program
         if (!string.IsNullOrEmpty(keysFile) && File.Exists(keysFile))
             keysList = File.ReadAllLines(keysFile).Where(x => x.Trim().Length > 0).ToList();
         if (keysList.Count > 0) { assetKeys = new List<string>(); Console.WriteLine($"[keys-mode] all={keysList.Count}"); }
+        var streamMode = Environment.GetEnvironmentVariable("EMI_STREAM") == "1";
+        var streamChunk = int.TryParse(Environment.GetEnvironmentVariable("EMI_CHUNK"), out var _sc) && _sc > 0 ? _sc : 50;
+        var streamOff = int.TryParse(Environment.GetEnvironmentVariable("EMI_OFFSET"), out var _so) ? Math.Max(0, _so) : 0;
+        var streamDop = (int.TryParse(Environment.GetEnvironmentVariable("EMI_DOP"), out var _sd) && _sd > 0) ? _sd : 2;
+        var batch = new List<UObject>();
+        var staticSeen = 0;
+        var streamExported = 0;
         foreach (var k in assetKeys)
         {
             done++;
@@ -494,7 +501,25 @@ internal static class Program
                     if (ex is UAnimationAsset) anims.Add(ex);
                     else if (ex is USkeletalMesh) meshes.Add(ex);
                     else if (ex is USkeleton) skeletons.Add(ex);
-                    else if (ex is CUE4Parse.UE4.Assets.Exports.StaticMesh.UStaticMesh) { statics.Add(ex); staticAddrs.Add(k + "\t" + _ei); }
+                    else if (ex is CUE4Parse.UE4.Assets.Exports.StaticMesh.UStaticMesh)
+                    {
+                        staticAddrs.Add(k + "\t" + _ei);
+                        if (streamMode)
+                        {
+                            if (staticSeen >= streamOff) batch.Add(ex);
+                            staticSeen++;
+                            if (batch.Count >= streamChunk)
+                            {
+                                Extra.ExportMeshes(batch, Path.Combine(outDir, "static"), "static", 0, streamDop);
+                                streamExported += batch.Count;
+                                Console.WriteLine($"[stream] flushed seen={staticSeen} exported={streamExported}");
+                                batch.Clear();
+                                GC.Collect();
+                                GC.WaitForPendingFinalizers();
+                            }
+                        }
+                        else statics.Add(ex);
+                    }
                     else if (t == "SoundWave") sounds.Add(ex);
                     else if (t == "MorphTarget") morphs.Add(ex);
                 }
@@ -508,6 +533,17 @@ internal static class Program
                 Console.WriteLine($"[progress] {done}/{assetKeys.Count} anims={anims.Count} meshes={meshes.Count} skels={skeletons.Count} errs={loadErrs} {sw.Elapsed.TotalSeconds:F0}s");
         // EMI: limit no longer truncates collection; it only caps the export stage
 
+        }
+        if (streamMode)
+        {
+            if (batch.Count > 0)
+            {
+                Extra.ExportMeshes(batch, Path.Combine(outDir, "static"), "static", 0, streamDop);
+                streamExported += batch.Count;
+                batch.Clear();
+            }
+            Console.WriteLine($"[stream] done seen={staticSeen} exported={streamExported} off={streamOff} chunk={streamChunk}");
+            return 0;
         }
         Console.WriteLine($"[collect] anims={anims.Count} meshes={meshes.Count} skels={skeletons.Count} loadErrs={loadErrs}");
         if (!string.IsNullOrEmpty(keysDump))
