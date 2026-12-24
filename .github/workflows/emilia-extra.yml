@@ -154,6 +154,70 @@ jobs:
           if [ "${CHUNK:-0}" -le 0 ]; then
             one 0 "$LIMIT" || echo "[warn] single-run rc=$?"
           else
+            : > out/static-keys.txt
+            echo "[phase1] dump static keys" >> "$LOG"
+            EMI_STATIC_KEYS_DUMP=out/static-keys.txt EMI_OFFSET=0 dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+              input/paks "${MAPPING}" out "$MODE" 0 "$FILTER" "$GAME" >> "$LOG" 2>&1
+            rc1=$?
+            TOTAL=$(wc -l < out/static-keys.txt 2>/dev/null || echo 0)
+            echo "[phase1-end] rc=$rc1 keys=$TOTAL"
+            off=0
+            while [ "$off" -lt "$TOTAL" ]; do
+              echo "[chunk-start] keyoff=$off chunk=$CHUNK" >> "$LOG"
+              EMI_STATIC_KEYS_FILE=out/static-keys.txt EMI_KEY_OFFSET="$off" EMI_CHUNK="$CHUNK" EMI_OFFSET=0 \
+                dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+                input/paks "${MAPPING}" out "$MODE" 0 "$FILTER" "$GAME" >> "$LOG" 2>&1
+              rc=$?
+              line=$(grep -a '^\[static\] total=' "$LOG" | tail -1 || true)
+              mem=$(free -m | awk '/Mem:/{print $3"/"$2"M"}')
+              echo "[chunk] keyoff=$off rc=$rc :: ${line:-<no-static-tail>} :: mem=$mem"
+              if [ "$rc" -ne 0 ]; then echo "[warn] chunk keyoff=$off rc=$rc"; fi
+              off=$((off+CHUNK))
+            done
+          fi
+            if [ ! -s /tmp/part.bin ]; then echo "MISSING part $i"; exit 1; fi
+            rm -f /tmp/part.bin
+            if [ $((10#$i % 10)) -eq 9 ]; then echo "downloaded through $i size=$(stat -c%s "$OUT")"; fi
+          done
+          for f in EmiliasPLAYROOM-Windows.utoc EmiliasPLAYROOM-Windows.pak global.ucas global.utoc; do
+            curl -fsSL --retry 3 -o "input/paks/$f" "$BASE_URL/$TAG/$f"
+          done
+          SIZE=$(stat -c%s "$OUT")
+          echo "ucas size=$SIZE"
+          if [ -n "${UCAS_SHA:-}" ]; then echo "$UCAS_SHA  $OUT" | sha256sum -c -; fi
+          ls -l input/paks; df -h /
+
+      - name: Build exporter
+        run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
+
+      - name: Run export
+        env:
+          EMI_LOD_MODE: ${{ inputs.lodmode }}
+          EMI_DOP: ${{ inputs.dop }}
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          LOG=out/run.log
+          : > "$LOG"
+          MODE="${{ inputs.mode }}"
+          LIMIT="${{ inputs.limit }}"
+          CHUNK="${{ inputs.chunk }}"
+          FILTER="${{ inputs.filter }}"
+          GAME="${{ inputs.game }}"
+          echo "EMI_LOD_MODE=${EMI_LOD_MODE:-<unset>} mode=$MODE game=$GAME limit=$LIMIT chunk=$CHUNK dop=${EMI_DOP:-4}"
+          free -m || true
+          one() {
+            off="$1"; lim="$2"
+            echo "[chunk-start] offset=$off limit=$lim" >> "$LOG"
+            EMI_OFFSET="$off" dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+              input/paks "${MAPPING}" out "$MODE" "$lim" "$FILTER" "$GAME" >> "$LOG" 2>&1
+            rc=$?
+            echo "[chunk-end] offset=$off rc=$rc" >> "$LOG"
+            return $rc
+          }
+          if [ "${CHUNK:-0}" -le 0 ]; then
+            one 0 "$LIMIT" || echo "[warn] single-run rc=$?"
+          else
             off=0
             while :; do
               before=$(wc -l < "$LOG")
