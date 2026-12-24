@@ -121,7 +121,7 @@ jobs:
             echo "=== out tree ==="
             find out -type f | head -100
             du -sh out/* 2>/dev/null || true
-          } 2>&1 | tee out/run.log | tail -300
+          } 2>&1 | tee out/run.log | tail -800
 
       - name: Summarize (${{ matrix.lodmode }})
         if: always() && (${{ inputs.only == 'all' || inputs.only == matrix.lodmode }})
