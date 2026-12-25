@@ -268,51 +268,91 @@ internal static class ProbeX
     {
         var dir = Path.Combine(outDir, "morph");
         Directory.CreateDirectory(dir);
-        var idx = new StringBuilder("source\tmorph\tlod\tverts\tbaseMeshVerts\tbytes\n");
-        int ok = 0, empty = 0, err = 0;
+        var idx = new StringBuilder("source\tmorph\tlod\tverts\tbaseMeshVerts\tbytes\tchannel\n");
+        int ok = 0, empty = 0, err = 0, compLods = 0;
         foreach (var o in morphObjs.Cast<UObject>().Concat(meshes))
         {
             try
             {
                 var lods = Member(o, "MorphLODModels") as IEnumerable;
-                if (lods == null) { empty++; idx.AppendLine($"{o.Name}\t\t\t0\t0\t0"); continue; }
-                int i = 0, total = 0;
-                foreach (var lod in lods)
+                var cm = MorphCompressed.GetCompressedModels(o);
+                if (lods == null && cm == null) { empty++; idx.AppendLine($"{o.Name}\t\t\t0\t0\t0\tnone"); continue; }
+                int total = 0;
+                if (lods != null)
                 {
-                    var verts = Member(lod, "Vertices") as IEnumerable;
-                    var list = new List<byte>();
-                    int vc = 0;
-                    if (verts != null)
+                    int i = 0;
+                    foreach (var lod in lods)
                     {
-                        foreach (var v in verts)
+                        var verts = Member(lod, "Vertices") as IEnumerable;
+                        var list = new List<byte>();
+                        int vc = 0;
+                        string chan = "lodmodel";
+                        if (verts != null)
                         {
-                            var pd = Member(v, "PositionDelta");
-                            var td = Member(v, "TangentZDelta");
-                            var si = Member(v, "SourceIdx");
-                            float px = ToF(Member(pd, "X")), py = ToF(Member(pd, "Y")), pz = ToF(Member(pd, "Z"));
-                            float tx = ToF(Member(td, "X")), ty = ToF(Member(td, "Y")), tz = ToF(Member(td, "Z"));
-                            foreach (var f in new[] { px, py, pz, tx, ty, tz }) list.AddRange(BitConverter.GetBytes(f));
-                            list.AddRange(BitConverter.GetBytes(System.Convert.ToUInt32(si ?? 0u)));
-                            vc++;
+                            foreach (var v in verts)
+                            {
+                                var pd = Member(v, "PositionDelta");
+                                var td = Member(v, "TangentZDelta");
+                                var si = Member(v, "SourceIdx");
+                                float px = ToF(Member(pd, "X")), py = ToF(Member(pd, "Y")), pz = ToF(Member(pd, "Z"));
+                                float tx = ToF(Member(td, "X")), ty = ToF(Member(td, "Y")), tz = ToF(Member(td, "Z"));
+                                foreach (var f in new[] { px, py, pz, tx, ty, tz }) list.AddRange(BitConverter.GetBytes(f));
+                                list.AddRange(BitConverter.GetBytes(System.Convert.ToUInt32(si ?? 0u)));
+                                vc++;
+                            }
+                        }
+                        if (list.Count == 0 && cm != null && i < cm.Count)
+                        {
+                            var deltas = MorphCompressed.DecodeLod(cm[i]);
+                            foreach (var d in deltas)
+                            {
+                                foreach (var f in new[] { d.PX, d.PY, d.PZ, d.TX, d.TY, d.TZ }) list.AddRange(BitConverter.GetBytes(f));
+                                list.AddRange(BitConverter.GetBytes(d.Index));
+                            }
+                            vc = deltas.Count;
+                            chan = "compressed";
+                            if (vc > 0) compLods++;
+                        }
+                        var bmv = Member(lod, "NumBaseMeshVerts");
+                        idx.AppendLine($"{o.Name}\t{o.Name}\t{i}\t{vc}\t{bmv}\t{list.Count}\t{chan}");
+                        if (list.Count > 0)
+                        {
+                            var safe = string.Concat((o.Name ?? "morph").Split(Path.GetInvalidFileNameChars()));
+                            File.WriteAllBytes(Path.Combine(dir, $"{safe}.lod{i}.morphdelta.bin"), list.ToArray());
+                            total++;
+                        }
+                        i++;
+                    }
+                }
+                else if (cm != null)
+                {
+                    for (int k = 0; k < cm.Count; k++)
+                    {
+                        var deltas = MorphCompressed.DecodeLod(cm[k]);
+                        var list = new List<byte>();
+                        foreach (var d in deltas)
+                        {
+                            foreach (var f in new[] { d.PX, d.PY, d.PZ, d.TX, d.TY, d.TZ }) list.AddRange(BitConverter.GetBytes(f));
+                            list.AddRange(BitConverter.GetBytes(d.Index));
+                        }
+                        idx.AppendLine($"{o.Name}\t{o.Name}\t{k}\t{deltas.Count}\t0\t{list.Count}\tcompressed");
+                        if (list.Count > 0)
+                        {
+                            var safe = string.Concat((o.Name ?? "morph").Split(Path.GetInvalidFileNameChars()));
+                            File.WriteAllBytes(Path.Combine(dir, $"{safe}.lod{k}.morphdelta.bin"), list.ToArray());
+                            total++;
+                            compLods++;
                         }
                     }
-                    var bmv = Member(lod, "NumBaseMeshVerts");
-                    idx.AppendLine($"{o.Name}\t{o.Name}\t{i}\t{vc}\t{bmv}\t{list.Count}");
-                    if (list.Count > 0)
-                    {
-                        var safe = string.Concat((o.Name ?? "morph").Split(Path.GetInvalidFileNameChars()));
-                        File.WriteAllBytes(Path.Combine(dir, $"{safe}.lod{i}.morphdelta.bin"), list.ToArray());
-                        total++;
-                    }
-                    i++;
                 }
                 if (total > 0) ok++; else empty++;
             }
             catch (Exception ex) { err++; if (err <= 5) Console.WriteLine($"[morph-err] {o?.Name} {ex.GetType().Name}: {ex.Message}"); }
         }
         File.WriteAllText(Path.Combine(dir, "morph_index.tsv"), idx.ToString());
-        Console.WriteLine($"[morph] objs={ok + empty + err} withData={ok} empty={empty} err={err}");
-    }
+        int withCompressed = 0;
+        foreach (var o in morphObjs) { if (MorphCompressed.GetCompressedModels(o) != null) withCompressed++; }
+        Console.WriteLine($"[morph] objs={ok + empty + err} withData={ok} empty={empty} err={err} compressedLods={compLods} compressedObjs={withCompressed}");
 
     private static object? Member(object? o, string name) => Extra.Member(o, name);
 
