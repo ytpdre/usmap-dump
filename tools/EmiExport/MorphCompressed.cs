@@ -4,48 +4,67 @@ using System.Reflection;
 
 internal static class MorphCompressed
 {
+    private static readonly Dictionary<string, MemberInfo?> Cache = new();
+    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    private static MemberInfo? Resolve(Type t, string name)
+    {
+        var key = t.FullName + "|" + name;
+        if (Cache.TryGetValue(key, out var hit)) return hit;
+        MemberInfo? found = t.GetField(name, Flags);
+        if (found == null)
+        {
+            foreach (var p in t.GetProperties(Flags))
+            {
+                if (!string.Equals(p.Name, name, System.StringComparison.OrdinalIgnoreCase)) continue;
+                if (p.GetIndexParameters().Length > 0) continue;
+                found = p;
+                break;
+            }
+        }
+        Cache[key] = found;
+        return found;
+    }
+
     public static object? GetField(object? o, string name)
     {
         if (o == null) return null;
-        var t = o.GetType();
-        var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        var f = t.GetField(name, flags);
-        if (f != null) { try { return f.GetValue(o); } catch { return null; } }
-        foreach (var p in t.GetProperties(flags))
+        try
         {
-            if (!string.Equals(p.Name, name, System.StringComparison.OrdinalIgnoreCase)) continue;
-            if (p.GetIndexParameters().Length > 0) continue;
-            try { return p.GetValue(o); } catch { return null; }
+            var mi = Resolve(o.GetType(), name);
+            if (mi is FieldInfo f) return f.GetValue(o);
+            if (mi is PropertyInfo p) return p.GetValue(o);
         }
+        catch { }
         return null;
     }
 
-    private static int ToI(object? o)
+    private static int AsInt(object? o) => o switch
     {
-        try { return o == null ? 0 : System.Convert.ToInt32(o); } catch { return 0; }
-    }
+        int i => i, uint u => (int)u, sbyte sb => sb, byte b => b,
+        short s => s, ushort us => us, long l => (int)l,
+        float f => (int)f, _ => 0
+    };
 
-    private static uint ToU(object? o)
+    private static uint AsUInt(object? o) => o switch
     {
-        try { return o == null ? 0u : System.Convert.ToUInt32(o); } catch { return 0u; }
-    }
+        uint u => u, int i => (uint)i, sbyte sb => (uint)sb, byte b => b,
+        ushort us => us, short s => (uint)s, long l => (uint)l, _ => 0u
+    };
 
-    private static float ToF(object? o)
+    private static float AsFloat(object? o) => o switch
     {
-        try { return o == null ? 0f : System.Convert.ToSingle(o); } catch { return 0f; }
-    }
+        float f => f, double d => (float)d, int i => i, uint u => u, sbyte sb => sb, _ => 0f
+    };
 
-    private static bool ToB(object? o)
-    {
-        try { return o != null && System.Convert.ToBoolean(o); } catch { return false; }
-    }
+    private static bool AsBool(object? o) => o is bool b && b;
 
     private sealed class BitReader
     {
         private readonly uint[] _d;
         private int _bit;
         public BitReader(uint[] d) { _d = d; }
-        public void Seek(int bitIndex) { _bit = bitIndex; }
+        public void Seek(long bitIndex) { _bit = (int)bitIndex; }
         public uint Read(int bits)
         {
             if (bits <= 0) return 0;
@@ -57,8 +76,7 @@ internal static class MorphCompressed
                 int off = _bit & 31;
                 int take = System.Math.Min(bits - got, 32 - off);
                 uint mask = take >= 32 ? uint.MaxValue : ((1u << take) - 1u);
-                uint part = (_d[idx] >> off) & mask;
-                v |= part << got;
+                v |= ((_d[idx] >> off) & mask) << got;
                 _bit += take; got += take;
             }
             return v;
@@ -71,7 +89,6 @@ internal static class MorphCompressed
         public float PX, PY, PZ, TX, TY, TZ;
     }
 
-    // 解码单个 LOD 的压缩 delta；失败返回空列表
     public static List<Delta> DecodeLod(object? lodModel)
     {
         var res = new List<Delta>();
@@ -80,28 +97,28 @@ internal static class MorphCompressed
             var headers = GetField(lodModel, "PackedDeltaHeaders") as IEnumerable;
             var data = GetField(lodModel, "PackedDeltaData") as uint[];
             if (headers == null || data == null || data.Length == 0) return res;
-            float posPrec = ToF(GetField(lodModel, "PositionPrecision"));
-            float tanPrec = ToF(GetField(lodModel, "TangentPrecision"));
+            float posPrec = AsFloat(GetField(lodModel, "PositionPrecision"));
+            float tanPrec = AsFloat(GetField(lodModel, "TangentPrecision"));
             var br = new BitReader(data);
             foreach (var h in headers)
             {
                 if (h == null) continue;
-                uint off = ToU(GetField(h, "DataOffset"));
-                uint num = ToU(GetField(h, "NumElements"));
-                bool bTan = ToB(GetField(h, "bTangents"));
-                int iBits = ToI(GetField(h, "IndexBits"));
+                long off = AsUInt(GetField(h, "DataOffset"));
+                long num = AsUInt(GetField(h, "NumElements"));
+                bool bTan = AsBool(GetField(h, "bTangents"));
+                int iBits = AsInt(GetField(h, "IndexBits"));
                 var pb = GetField(h, "PositionBits");
                 var tb = GetField(h, "TangentZBits");
-                int pbx = ToI(GetField(pb, "X")), pby = ToI(GetField(pb, "Y")), pbz = ToI(GetField(pb, "Z"));
-                int tbx = ToI(GetField(tb, "X")), tby = ToI(GetField(tb, "Y")), tbz = ToI(GetField(tb, "Z"));
-                uint idxMin = ToU(GetField(h, "IndexMin"));
+                int pbx = AsInt(GetField(pb, "X")), pby = AsInt(GetField(pb, "Y")), pbz = AsInt(GetField(pb, "Z"));
+                int tbx = AsInt(GetField(tb, "X")), tby = AsInt(GetField(tb, "Y")), tbz = AsInt(GetField(tb, "Z"));
+                uint idxMin = AsUInt(GetField(h, "IndexMin"));
                 var pm = GetField(h, "PositionMin");
                 var tm = GetField(h, "TangentZMin");
-                int pmx = ToI(GetField(pm, "X")), pmy = ToI(GetField(pm, "Y")), pmz = ToI(GetField(pm, "Z"));
-                int tmx = ToI(GetField(tm, "X")), tmy = ToI(GetField(tm, "Y")), tmz = ToI(GetField(tm, "Z"));
+                int pmx = AsInt(GetField(pm, "X")), pmy = AsInt(GetField(pm, "Y")), pmz = AsInt(GetField(pm, "Z"));
+                int tmx = AsInt(GetField(tm, "X")), tmy = AsInt(GetField(tm, "Y")), tmz = AsInt(GetField(tm, "Z"));
                 if (num > 2000000) num = 2000000;
-                br.Seek((int)off * 8);
-                for (uint i = 0; i < num; i++)
+                br.Seek(off * 8);
+                for (long i = 0; i < num; i++)
                 {
                     var d = new Delta();
                     d.Index = br.Read(iBits) + idxMin;
@@ -129,5 +146,23 @@ internal static class MorphCompressed
         var list = new List<object?>();
         foreach (var x in arr) list.Add(x);
         return list;
+    }
+
+    public static string Describe(object? morphObj)
+    {
+        try
+        {
+            var cm = GetCompressedModels(morphObj);
+            var lods = GetField(morphObj, "MorphLODModels") as IEnumerable;
+            int nlod = 0;
+            if (lods != null) foreach (var unused in lods) nlod++;
+            var first = cm != null && cm.Count > 0 ? cm[0] : null;
+            var hdrs = first == null ? null : GetField(first, "PackedDeltaHeaders") as IEnumerable;
+            int nh = 0;
+            if (hdrs != null) foreach (var unused2 in hdrs) nh++;
+            var data = first == null ? null : GetField(first, "PackedDeltaData") as uint[];
+            return $"lods={nlod} compressed={(cm == null ? -1 : cm.Count)} hdrs={nh} words={(data == null ? -1 : data.Length)} posPrec={(first == null ? 0f : AsFloat(GetField(first, "PositionPrecision")))}";
+        }
+        catch (System.Exception ex) { return "err " + ex.GetType().Name; }
     }
 }
