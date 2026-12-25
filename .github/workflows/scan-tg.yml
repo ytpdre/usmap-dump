@@ -1,0 +1,99 @@
+name: Scan TG Archive
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "list | extract"
+        required: true
+        default: "list"
+      pattern:
+        description: "grep -Ei pattern"
+        required: false
+        default: "VR|Paks|\\.pak|ucas|utoc"
+permissions:
+  contents: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/.ghcup 2>/dev/null || true
+          df -h /
+
+      - name: Fetch archives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          mkdir -p a
+          for T in tg-archive00 tg-archive2 tg-archive1; do
+            gh release download "$T" -R "$GITHUB_REPOSITORY" -D a --clobber || true
+          done
+          ls -l a | head -20
+          cd a
+          # 合并各卷
+          cat *CV.001.tgz.part* > /tmp/p001.tgz 2>/dev/null || true
+          cat *CV.002.tgz.part* > /tmp/p002.tgz 2>/dev/null || true
+          cp *CV.003 /tmp/p003.bin 2>/dev/null || true
+          for f in /tmp/p001.tgz /tmp/p002.tgz /tmp/p003.bin; do
+            [ -f "$f" ] || continue
+            echo "== $f size=$(stat -c%s "$f")"
+            file "$f" | cut -c1-160
+            head -c 8 "$f" | xxd | head -1
+          done
+          rm -rf a
+
+      - name: List members
+        run: |
+          set -uo pipefail
+          > all_list.txt
+          for f in /tmp/p001.tgz /tmp/p002.tgz /tmp/p003.bin; do
+            [ -f "$f" ] || continue
+            echo "=== $f ===" | tee -a all_list.txt
+            if tar tzf "$f" >> all_list.txt 2>/tmp/e_$(basename $f).log; then echo "tar-ok $f"; else echo "tar-fail $f"; tail -3 /tmp/e_$(basename $f).log || true; fi
+          done
+          wc -l all_list.txt
+          grep -Ei "${{ inputs.pattern }}" all_list.txt > matched.txt || true
+          echo "matched=$(wc -l < matched.txt)"
+          head -60 matched.txt
+          echo "--- top dirs ---"
+          grep -v "^===" all_list.txt | awk -F/ 'NF>2{print $1"/"$2"/"$3}' | sort | uniq -c | sort -rn | head -20
+
+      - name: Extract vr paks
+        if: ${{ inputs.mode == 'extract' }}
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          for f in /tmp/p001.tgz /tmp/p002.tgz /tmp/p003.bin; do
+            [ -f "$f" ] || continue
+            tar xzf "$f" -C out --wildcards '*VR*' 2>/dev/null || true
+            tar xzf "$f" -C out --wildcards '*/Paks/*' 2>/dev/null || true
+            df -h / | tail -1
+          done
+          find out -type f | head -50
+          find out -type f -iname '*vr*' | head -30
+          du -sh out
+
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          mkdir -p pub
+          cp matched.txt pub/ 2>/dev/null || true
+          head -30000 all_list.txt > pub/all_list_head.txt 2>/dev/null || true
+          if [ "${{ inputs.mode }}" = "extract" ]; then
+            tar czf pub/vr_extract.tar.gz -C out . 2>/dev/null || true
+          fi
+          ls -l pub
+          TAG="tgscan-${{ github.run_number }}"
+          gh release create "$TAG" --title "tg archive scan #${{ github.run_number }}" --notes "mode=${{ inputs.mode }} pattern=${{ inputs.pattern }}" || true
+          gh release upload "$TAG" pub/* --clobber || true
+          echo "published $TAG"
