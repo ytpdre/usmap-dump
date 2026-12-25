@@ -353,6 +353,7 @@ internal static class ProbeX
         int withCompressed = 0;
         foreach (var o in morphObjs) { if (MorphCompressed.GetCompressedModels(o) != null) withCompressed++; }
         Console.WriteLine($"[morph] objs={ok + empty + err} withData={ok} empty={empty} err={err} compressedLods={compLods} compressedObjs={withCompressed}");
+    }
 
     private static object? Member(object? o, string name) => Extra.Member(o, name);
 
