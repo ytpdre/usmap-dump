@@ -1,0 +1,69 @@
+name: List Release Backup
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "release tag holding tar parts"
+        required: true
+        default: "conv-f3d55e-20261224"
+      pattern:
+        description: "grep -Ei pattern for member names"
+        required: false
+        default: "ucas|utoc|\\.pak|VR|Paks"
+permissions:
+  contents: write
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet/sdk/*/Sdks/Microsoft.NET.Sdk.Android 2>/dev/null || true
+          sudo rm -rf /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          df -h /
+
+      - name: Fetch parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "${{ inputs.tag }}" -R "$GITHUB_REPOSITORY" -D dist --clobber
+          ls -l dist
+          cat dist/*.part* > all.tar
+          ls -l all.tar
+
+      - name: List members
+        run: |
+          set -uo pipefail
+          tar tf all.tar > full_list.txt 2>list_err.txt || echo "tar-list-partial"
+          wc -l full_list.txt
+          echo "=== matched ==="
+          grep -Ei "${{ inputs.pattern }}" full_list.txt > matched.txt || true
+          wc -l matched.txt
+          head -80 matched.txt
+          echo "=== top dirs ==="
+          awk -F/ '{print $1"/"$2"/"$3}' full_list.txt | sort | uniq -c | sort -rn | head -25
+          echo "=== biggest names ==="
+          grep -Ei "ucas|utoc|\\.pak|7z|zip" full_list.txt | head -40
+
+      - name: Publish list
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          cp matched.txt out/ 2>/dev/null || true
+          head -20000 full_list.txt > out/full_list_head.txt 2>/dev/null || true
+          (awk -F/ '{print $1"/"$2"/"$3}' full_list.txt | sort | uniq -c | sort -rn | head -60) > out/top_dirs.txt 2>/dev/null || true
+          (cd out && ls -l)
+          TAG="list-${{ github.run_number }}"
+          gh release create "$TAG" --title "backup list of ${{ inputs.tag }}" --notes "pattern=${{ inputs.pattern }}" || true
+          gh release upload "$TAG" out/* --clobber
+          echo "published $TAG"
