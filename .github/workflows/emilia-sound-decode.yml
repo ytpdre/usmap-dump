@@ -1,0 +1,95 @@
+name: Emilia Sound Decode
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "sound pack release tag"
+        required: true
+        default: "emilia-extra-sound-31"
+      out_tag:
+        description: "output release tag (empty = auto)"
+        required: false
+        default: ""
+permissions:
+  contents: write
+
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch sound pack
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl snd
+          gh release download "${{ inputs.tag }}" -R "$GITHUB_REPOSITORY" -D dl --clobber
+          ls -l dl
+          cat dl/*.partaa dl/*.partab > pack.tar.gz
+          tar xzf pack.tar.gz -C snd
+          echo "files=$(find snd -type f | wc -l)"
+          find snd -maxdepth 2 -type f | head -10
+
+      - name: Format stats
+        run: |
+          set -uo pipefail
+          IDX=$(find snd -name sound_index.tsv | head -1)
+          echo "index=$IDX"
+          head -12 "$IDX" || true
+          awk -F'\t' 'NR>1{c[$2]++} END{for(k in c) print "FORMAT",k,c[k]}' "$IDX" || true
+          echo "wav=$(ls snd/sound/*.wav 2>/dev/null | wc -l) bin=$(ls snd/sound/*.bin 2>/dev/null | wc -l)"
+          for f in $(ls snd/sound/*.bin 2>/dev/null | head -2); do echo "== $f"; xxd -l 48 "$f"; done
+
+      - name: Get vgmstream
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o vgm.zip https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip
+          mkdir -p vgm && unzip -o -q vgm.zip -d vgm
+          VGM=$(find vgm -name 'vgmstream-cli' -type f | head -1)
+          chmod +x "$VGM"
+          echo "VGM=$VGM" >> "$GITHUB_ENV"
+          "$VGM" -h 2>&1 | head -3 || true
+
+      - name: Probe samples
+        run: |
+          set -uo pipefail
+          for f in $(ls snd/sound/*.bin | head -3); do echo "== $f"; "$VGM" -i "$f" 2>&1 | head -14; done
+
+      - name: Decode all
+        run: |
+          set -uo pipefail
+          mkdir -p wav
+          ok=0; fail=0; fails=""
+          for f in snd/sound/*.bin; do
+            b=$(basename "$f" .bin)
+            if "$VGM" -o "wav/$b.wav" "$f" >/dev/null 2>&1 && [ -s "wav/$b.wav" ]; then
+              ok=$((ok+1))
+            else
+              fail=$((fail+1)); fails="$fails $b"
+            fi
+          done
+          cp snd/sound/*.wav wav/ 2>/dev/null || true
+          echo "DECODE ok=$ok fail=$fail"
+          echo "FAILS:$fails" | head -c 3000
+          du -sh wav; ls wav | head -5
+          echo "$fails" | tr ' ' '\n' > decode_fails.txt
+
+      - name: Package and publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          TAG="${{ inputs.out_tag }}"
+          if [ -z "$TAG" ]; then TAG="emilia-sound-wav-${{ github.run_number }}"; fi
+          mkdir -p pkg
+          tar czf - -C wav . | split -b 90m - "pkg/emilia-sound-wav-${GITHUB_RUN_NUMBER}.tar.gz.part"
+          cp decode_fails.txt pkg/ 2>/dev/null || true
+          (cd pkg && sha256sum * > SHA256SUMS.txt && ls -l)
+          gh release create "$TAG" --title "Emilia sound wav #${{ github.run_number }}" --notes "decoded from ${{ inputs.tag }}" || true
+          gh release upload "$TAG" pkg/* --clobber
+          echo "published $TAG"
