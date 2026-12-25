@@ -269,11 +269,12 @@ internal static class ProbeX
         var dir = Path.Combine(outDir, "morph");
         Directory.CreateDirectory(dir);
         var idx = new StringBuilder("source\tmorph\tlod\tverts\tbaseMeshVerts\tbytes\tchannel\n");
-        int ok = 0, empty = 0, err = 0, compLods = 0;
+        int ok = 0, empty = 0, err = 0, compLods = 0, diag = 0;
         foreach (var o in morphObjs.Cast<UObject>().Concat(meshes))
         {
             try
             {
+                if (diag < 3) { Console.WriteLine($"[morph-diag] {o.Name} " + MorphCompressed.Describe(o)); diag++; }
                 var lods = Member(o, "MorphLODModels") as IEnumerable;
                 var cm = MorphCompressed.GetCompressedModels(o);
                 if (lods == null && cm == null) { empty++; idx.AppendLine($"{o.Name}\t\t\t0\t0\t0\tnone"); continue; }
