@@ -40,24 +40,34 @@ jobs:
           IDX=$(find snd -name sound_index.tsv | head -1)
           echo "index=$IDX"
           head -12 "$IDX" || true
-          awk -F'\t' 'NR>1{c[$2]++} END{for(k in c) print "FORMAT",k,c[k]}' "$IDX" || true
+          awk -F'\t' 'NR>1{c[$2]++} END{for(k in c) print "FORMAT",k,c[k]}' "$IDX" > format_stats.txt || true
+          cat format_stats.txt || true
           echo "wav=$(ls snd/sound/*.wav 2>/dev/null | wc -l) bin=$(ls snd/sound/*.bin 2>/dev/null | wc -l)"
-          for f in $(ls snd/sound/*.bin 2>/dev/null | head -2); do echo "== $f"; xxd -l 48 "$f"; done
+          for f in $(ls snd/sound/*.bin 2>/dev/null | head -3); do echo "== $f"; xxd -l 48 "$f" || true; done
 
       - name: Get vgmstream
         run: |
           set -euo pipefail
           curl -fsSL --retry 3 -o vgm.zip https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip
           mkdir -p vgm && unzip -o -q vgm.zip -d vgm
-          VGM=$(find vgm -name 'vgmstream-cli' -type f | head -1)
-          chmod +x "$VGM"
-          echo "VGM=$VGM" >> "$GITHUB_ENV"
-          "$VGM" -h 2>&1 | head -3 || true
+          find vgm -type f | head -20
+          VGM=$(find vgm -type f -name 'vgmstream-cli' | head -1 || true)
+          if [ -z "$VGM" ]; then VGM=$(find vgm -type f -perm -u+x | head -1 || true); fi
+          echo "found=$VGM"
+          chmod +x "$VGM" || true
+          echo "VGM=$PWD/$VGM" >> "$GITHUB_ENV"
+          "$PWD/$VGM" -h 2>&1 | head -5 || true
 
       - name: Probe samples
         run: |
           set -uo pipefail
-          for f in $(ls snd/sound/*.bin | head -3); do echo "== $f"; "$VGM" -i "$f" 2>&1 | head -14; done
+          echo "VGM=$VGM"
+          for f in $(ls snd/sound/*.bin | head -3); do
+            echo "== $f"
+            xxd -l 32 "$f" || true
+            "$VGM" -i "$f" 2>&1 | head -20 || echo "vgm-probe-failed"
+          done
+          true
 
       - name: Decode all
         run: |
@@ -69,14 +79,19 @@ jobs:
             if "$VGM" -o "wav/$b.wav" "$f" >/dev/null 2>&1 && [ -s "wav/$b.wav" ]; then
               ok=$((ok+1))
             else
-              fail=$((fail+1)); fails="$fails $b"
+              cp "$f" "/tmp/$b.binka" 2>/dev/null || true
+              if [ -f "/tmp/$b.binka" ] && "$VGM" -o "wav/$b.wav" "/tmp/$b.binka" >/dev/null 2>&1 && [ -s "wav/$b.wav" ]; then
+                ok=$((ok+1))
+              else
+                fail=$((fail+1)); fails="$fails $b"
+              fi
             fi
           done
           cp snd/sound/*.wav wav/ 2>/dev/null || true
           echo "DECODE ok=$ok fail=$fail"
-          echo "FAILS:$fails" | head -c 3000
-          du -sh wav; ls wav | head -5
-          echo "$fails" | tr ' ' '\n' > decode_fails.txt
+          echo "$fails" > decode_fails.txt
+          du -sh wav || true
+          ls wav | head -5 || true
 
       - name: Package and publish
         if: always()
@@ -87,9 +102,10 @@ jobs:
           TAG="${{ inputs.out_tag }}"
           if [ -z "$TAG" ]; then TAG="emilia-sound-wav-${{ github.run_number }}"; fi
           mkdir -p pkg
-          tar czf - -C wav . | split -b 90m - "pkg/emilia-sound-wav-${GITHUB_RUN_NUMBER}.tar.gz.part"
+          tar czf - -C wav . | split -b 90m - "pkg/emilia-sound-wav-${GITHUB_RUN_NUMBER}.tar.gz.part" || echo "pack-empty"
           cp decode_fails.txt pkg/ 2>/dev/null || true
-          (cd pkg && sha256sum * > SHA256SUMS.txt && ls -l)
+          cp format_stats.txt pkg/ 2>/dev/null || true
+          (cd pkg && sha256sum * > SHA256SUMS.txt && ls -l) || true
           gh release create "$TAG" --title "Emilia sound wav #${{ github.run_number }}" --notes "decoded from ${{ inputs.tag }}" || true
-          gh release upload "$TAG" pkg/* --clobber
+          gh release upload "$TAG" pkg/* --clobber || true
           echo "published $TAG"
