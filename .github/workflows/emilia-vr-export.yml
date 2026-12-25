@@ -1,0 +1,127 @@
+name: Emilia VR Export
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe | mesh | anim | static | sound | morph | all"
+        required: true
+        default: "probe"
+      limit:
+        description: "max objects, 0 = unlimited"
+        required: false
+        default: "0"
+      filter:
+        description: "substring filter on package path"
+        required: false
+        default: ""
+      game:
+        description: "force EGame"
+        required: false
+        default: "GAME_UE5_0"
+      vrtag:
+        description: "release tag holding vr paks"
+        required: false
+        default: "vr-paks-1"
+permissions:
+  contents: write
+
+env:
+  CUE4PARSE_SKIP_NATIVE: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  USMAP_URL: "https://github.com/ytpdre/usmap-dump/releases/download/emilia-dyn-7/5.0.3-20979098+++UE5+Release-5.0-EmiliasPLAYROOM.usmap"
+  USMAP_SHA: "934ec3e050c7235a8a61167893bc4f00e305f27b8490c113b41174dbe996b69c"
+
+jobs:
+  vrexport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet/sdk/*/Sdks/Microsoft.NET.Sdk.Android 2>/dev/null || true
+          sudo rm -rf /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/.ghcup 2>/dev/null || true
+          df -h /
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Clone CUE4Parse fork
+        run: |
+          set -euo pipefail
+          git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
+
+      - name: Fetch vr pak tar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          gh release download "${{ inputs.vrtag }}" -R ytpdre/motion2 -D dl --clobber
+          ls -l dl | head
+          cat dl/vr-paks-1.tar.part* > vr.tar
+          ls -l vr.tar
+          df -h /
+
+      - name: Extract vr paks
+        run: |
+          set -euo pipefail
+          mkdir -p vrpk
+          tar xf vr.tar -C vrpk --wildcards '*EmiliasPLAYROOM_VR/Content/Paks/*' 2>/dev/null || true
+          PK=$(find vrpk -type d -name Paks -path '*EmiliasPLAYROOM_VR*' | head -1)
+          echo "PK=$PK"
+          ls -l "$PK" || true
+          mkdir -p input/paks
+          cp -v "$PK"/* input/paks/ 2>/dev/null || true
+          ls -l input/paks
+          rm -f vr.tar
+          df -h /
+
+      - name: Fetch real usmap
+        run: |
+          set -euo pipefail
+          mkdir -p cue4/Mappings
+          curl -fsSL --compressed --retry 3 -o cue4/Mappings/real.usmap "$USMAP_URL"
+          echo "$USMAP_SHA  cue4/Mappings/real.usmap" | sha256sum -c - || echo "SHA MISMATCH"
+          ls -l cue4/Mappings
+
+      - name: Build exporter
+        run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
+
+      - name: Run export
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          {
+            dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
+              input/paks cue4/Mappings/real.usmap out \
+              "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "${{ inputs.game }}"
+            echo "=== out tree ==="
+            find out -type f | head -200
+            du -sh out/* 2>/dev/null || true
+          } 2>&1 | tee out/run.log | tail -300
+
+      - name: Package
+        if: always()
+        run: |
+          set -uo pipefail
+          mkdir -p pkg
+          tar czf - -C out . | split -b 90m - "pkg/emilia-vr-${{ inputs.mode }}-${GITHUB_RUN_NUMBER}.tar.gz.part" || true
+          (cd pkg && ls -l)
+          du -sh out 2>/dev/null || true
+
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          TAG="emilia-vr-${{ inputs.mode }}-${{ github.run_number }}"
+          gh release create "$TAG" --title "Emilia VR export ${{ inputs.mode }} #${{ github.run_number }}" --notes "mode=${{ inputs.mode }} filter=${{ inputs.filter }} game=${{ inputs.game }}" || true
+          gh release upload "$TAG" pkg/* --clobber || true
+          echo "published $TAG"
