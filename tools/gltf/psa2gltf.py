@@ -133,14 +133,24 @@ def build_anim_glb(psa, joint_filter=None, name='anim'):
             continue
         frames.sort(key=lambda x: x[0])
         times = [f[1] for f in frames]
-        if max(times) <= 0:
-            rate = info.get('rate') or 30.0
-            times = [f[0]/rate for f in frames]
-        # 时间必须单调递增
-        mono = all(times[i] <= times[i+1] for i in range(len(times)-1))
-        if not mono:
-            rate = info.get('rate') or 30.0
-            times = [f[0]/rate for f in frames]
+        # 时间轴一律以「帧序号 / AnimRate」为准：ActorX PSA 的 KeyTime 字段在
+        # 本项目中恒为常量（全 1.0），直接采信会让整段动画塌缩到同一时刻，
+        # 播放器表现为动作与模型完全脱离。仅在 KeyTime 与帧序号推导时长吻合时保留。
+        rate = info.get('rate') or 30.0
+        try:
+            rate = float(rate)
+        except Exception:
+            rate = 30.0
+        if not (rate > 0):
+            rate = 30.0
+        ideal = (len(frames) - 1) / rate if len(frames) > 1 else 0.0
+        mono = len(times) > 1 and all(times[i] < times[i + 1] for i in range(len(times) - 1))
+        uniq = len(set(round(t, 6) for t in times))
+        bad_time = (not mono) or uniq <= 1 or max(times) <= 1e-6
+        if not bad_time and ideal > 1e-6:
+            bad_time = abs(max(times) - ideal) > 0.25 * ideal
+        if bad_time:
+            times = [f[0] / rate for f in frames]
 
         tv = add_view(struct.pack('<%df' % len(times), *times))
         t_acc = add_acc(tv, 5126, len(times), 'SCALAR', [min(times)], [max(times)])
