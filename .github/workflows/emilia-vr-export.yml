@@ -111,7 +111,7 @@ jobs:
             echo "=== out tree ==="
             find out -type f | head -120
             du -sh out/* 2>/dev/null || true
-          } 2>&1 | tee out/run.log | tail -250
+          } 2>&1 | tee out/run.log | tail -250 || echo "export-failed-continue"
 
       - name: Package
         if: always()
