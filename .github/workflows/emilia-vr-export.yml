@@ -58,29 +58,36 @@ jobs:
           set -euo pipefail
           git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
 
-      - name: Fetch and extract by name list
+      - name: Fetch and stage paks
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
-          mkdir -p dl ex_vr ex_pc
+          rm -rf dl ex input out; mkdir -p dl ex input/paks
           gh release download "${{ inputs.vrtag }}" -R ytpdre/motion2 -D dl --clobber
           cat dl/vr-paks-1.tar.part* > vr.tar
           ls -l vr.tar; df -h /
-          tar tf vr.tar > /tmp/list.txt 2>/dev/null || true
-          wc -l /tmp/list.txt
-          head -15 /tmp/list.txt
-          grep -a 'EmiliasPLAYROOM_VR' /tmp/list.txt > /tmp/vr.txt || true
-          grep -a 'PC/Game' /tmp/list.txt > /tmp/pc.txt || true
-          echo "vrlist=$(wc -l < /tmp/vr.txt) pclist=$(wc -l < /tmp/pc.txt)"
-          cat /tmp/vr.txt | head -12
-          tar xf vr.tar -C ex_vr --no-wildcards -T /tmp/vr.txt 2>/dev/null || echo "vr extract partial"
-          tar xf vr.tar -C ex_pc --no-wildcards -T /tmp/pc.txt 2>/dev/null || echo "pc extract partial"
-          echo "--- ex_vr ---"; find ex_vr -type f -printf '%s %p\n' | head -12
-          echo "--- ex_pc ---"; find ex_pc -type f -printf '%s %p\n' | head -12
-          find ex_vr -type f -exec cp -f {} ex_vr/ \; 2>/dev/null || true
-          find ex_pc -type f -exec cp -f {} ex_pc/ \; 2>/dev/null || true
+          tar xf vr.tar -C ex --no-same-owner 2>/dev/null || echo "extract partial"
           rm -f vr.tar
+          echo "--- extracted ---"
+          find ex -type f -printf '%s %f\n' | sort -k2 | head -20
+          # 扁平化文件名 -> 标准命名
+          stage () {
+            local src="$1" dst="$2"
+            [ -f "$src" ] && cp -f "$src" "input/paks/$dst" && echo "stage $dst $(stat -c%s input/paks/$dst)"
+          }
+          while IFS= read -r f; do
+            b=$(basename "$f")
+            case "$b" in
+              *VR_Windows*EmiliasPLAYROOM_VR-Windows.utoc*) stage "$f" "EmiliasPLAYROOM_VR-Windows.utoc";;
+              *VR_Windows*EmiliasPLAYROOM_VR-Windows.ucas*) stage "$f" "EmiliasPLAYROOM_VR-Windows.ucas";;
+              *VR_Windows*EmiliasPLAYROOM_VR-Windows.pak*)  stage "$f" "EmiliasPLAYROOM_VR-Windows.pak";;
+              *VR_Windows*global.utoc*) stage "$f" "global.utoc";;
+              *VR_Windows*global.ucas*) stage "$f" "global.ucas";;
+            esac
+          done < <(find ex -type f)
+          echo "--- input/paks ---"
+          ls -l input/paks
           df -h /
 
       - name: Fetch real usmap
@@ -93,50 +100,26 @@ jobs:
       - name: Build exporter
         run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
 
-      - name: Combo matrix
-        if: ${{ inputs.mode == 'probe' }}
-        run: |
-          set -uo pipefail
-          rm -f out_combo.log
-          run_combo () {
-            local name="$1"; shift
-            rm -rf input; mkdir -p input/paks
-            for f in "$@"; do [ -f "$f" ] && cp -f "$f" input/paks/ 2>/dev/null; done
-            echo "=== combo $name ===" | tee -a out_combo.log
-            ls input/paks | tee -a out_combo.log
-            dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
-              input/paks cue4/Mappings/real.usmap out_$name probe 0 "" "${{ inputs.game }}" 2>&1 \
-              | grep -aE "\[files\]|\[collect\]|\[counts\]|loaderr|Exception" | head -5 | tee -a out_combo.log
-          }
-          run_combo vr ex_vr/*.utoc ex_vr/*.ucas ex_vr/*.pak
-          run_combo vrmix ex_vr/*.utoc ex_vr/*.ucas ex_vr/*.pak ex_pc/global.utoc ex_pc/global.ucas
-          run_combo pcmix ex_pc/*.utoc ex_pc/*.ucas ex_pc/*.pak
-          echo "=== summary ==="; cat out_combo.log
-
       - name: Run export
-        if: ${{ inputs.mode != 'probe' }}
         run: |
           set -uo pipefail
-          rm -rf input; mkdir -p input/paks out
-          cp -f ex_vr/*.utoc ex_vr/*.ucas ex_vr/*.pak input/paks/ 2>/dev/null || true
-          cp -f ex_pc/global.utoc ex_pc/global.ucas input/paks/ 2>/dev/null || true
-          ls input/paks
+          mkdir -p out
           {
             dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
               input/paks cue4/Mappings/real.usmap out \
               "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "${{ inputs.game }}"
             echo "=== out tree ==="
-            find out -type f | head -100
+            find out -type f | head -120
             du -sh out/* 2>/dev/null || true
-          } 2>&1 | tee out/run.log | tail -200
+          } 2>&1 | tee out/run.log | tail -250
 
       - name: Package
         if: always()
         run: |
           set -uo pipefail
           mkdir -p pkg
-          cp out_combo.log pkg/ 2>/dev/null || true
           [ -f out/run.log ] && cp out/run.log pkg/ || true
+          [ -f out/probe.txt ] && cp out/probe.txt pkg/ || true
           if [ "${{ inputs.mode }}" != "probe" ]; then
             tar czf - -C out . | split -b 90m - "pkg/emilia-vr-${{ inputs.mode }}-${GITHUB_RUN_NUMBER}.tar.gz.part" || true
           fi
@@ -149,6 +132,6 @@ jobs:
         run: |
           set -uo pipefail
           TAG="emilia-vr-${{ inputs.mode }}-${{ github.run_number }}"
-          gh release create "$TAG" --title "Emilia VR export ${{ inputs.mode }} #${{ github.run_number }}" --notes "mode=${{ inputs.mode }}" || true
+          gh release create "$TAG" --title "Emilia VR export ${{ inputs.mode }} #${{ github.run_number }}" --notes "mode=${{ inputs.mode }} filter=${{ inputs.filter }}" || true
           gh release upload "$TAG" pkg/* --clobber || true
           echo "published $TAG"
