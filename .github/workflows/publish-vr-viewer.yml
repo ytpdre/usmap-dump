@@ -11,6 +11,10 @@ on:
         description: "additional VR static tags, comma separated"
         required: false
         default: "emilia-vr-static-15,emilia-vr-static-16,emilia-vr-static-19"
+      sound_tag:
+        description: "VR sound release tag (.bin)"
+        required: false
+        default: "emilia-vr-sound-batch-26"
       folder:
         description: "sub folder on site"
         required: false
@@ -77,7 +81,6 @@ jobs:
             gh release download "$T" -R "$GITHUB_REPOSITORY" -D dl --clobber 2>/dev/null || true
             for f in dl/*.partaa dl/*.partab dl/*.partac; do
               [ -f "$f" ] || continue
-              echo "extract $(basename $f)"
               tar xzf "$f" -C stage 2>/dev/null || true
               rm -f "$f"
             done
@@ -85,18 +88,47 @@ jobs:
           echo "glb=$(find stage -name '*.glb' | wc -l)"
           du -sh stage
 
+      - name: Fetch VR sounds and decode
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          mkdir -p snd_raw snd_wav
+          if [ -n "${{ inputs.sound_tag }}" ]; then
+            gh release download "${{ inputs.sound_tag }}" -R "$GITHUB_REPOSITORY" -D dl --clobber 2>/dev/null || true
+            for f in dl/*.partaa dl/*.partab; do
+              [ -f "$f" ] || continue
+              tar xzf "$f" -C snd_raw 2>/dev/null || true
+              rm -f "$f"
+            done
+          fi
+          echo "raw bins=$(find snd_raw -name '*.bin' | wc -l)"
+          if [ "$(find snd_raw -name '*.bin' | wc -l)" -gt 0 ]; then
+            curl -fsSL --retry 3 -o vgm.zip https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip || true
+            mkdir -p vgm && unzip -o -q vgm.zip -d vgm 2>/dev/null || true
+            VGM=$(find vgm -type f -name 'vgmstream-cli' | head -1)
+            if [ -n "$VGM" ]; then chmod +x "$VGM"; fi
+            ok=0; fail=0
+            for f in $(find snd_raw -name '*.bin'); do
+              b=$(basename "$f" .bin)
+              if [ -n "$VGM" ] && "$VGM" -o "snd_wav/$b.wav" "$f" >/dev/null 2>&1 && [ -s "snd_wav/$b.wav" ]; then ok=$((ok+1)); else cp "$f" "snd_wav/$b.bin" 2>/dev/null; fail=$((fail+1)); fi
+            done
+            echo "decoded=$ok kept_bin=$fail"
+          fi
+          ls snd_wav | head -5 || true
+          du -sh snd_wav || true
+
       - name: Build vr folder and viewer
         run: |
           set -uo pipefail
           python3 - <<'PY'
-          import json, pathlib, shutil, hashlib
+          import json, pathlib, shutil
           src = pathlib.Path('stage')
           out = pathlib.Path('site/${{ inputs.folder }}')
           (out / 'glb').mkdir(parents=True, exist_ok=True)
           entries = []
           for f in sorted(src.rglob('*.glb')):
               rel = f.relative_to(src).as_posix()
-              # 去掉 static/ 前缀
               if rel.startswith('static/'): rel = rel[len('static/'):]
               dst = out / 'glb' / rel
               dst.parent.mkdir(parents=True, exist_ok=True)
@@ -104,14 +136,22 @@ jobs:
               parts = rel.split('/')
               group = parts[1] if len(parts) > 2 and parts[0] == 'EmiliasPLAYROOM_VR' and parts[1] != 'Content' else (parts[2] if len(parts) > 2 else 'root')
               entries.append(dict(path=rel, group=group, bytes=dst.stat().st_size, name=pathlib.Path(rel).stem))
-          man = dict(title='Emilia VR Scenes', generated='auto', count=len(entries), items=entries)
-          (out / 'manifest.json').write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding='utf-8')
-          print('entries', len(entries))
+          (out / 'manifest.json').write_text(json.dumps(dict(title='Emilia VR Scenes', count=len(entries), items=entries), ensure_ascii=False, indent=1), encoding='utf-8')
           groups = {}
-          for e in entries: groups.setdefault(e['group'], 0)
-          for e in entries: groups[e['group']] += 1
-          print('groups', len(groups), sorted(groups.items(), key=lambda kv: -kv[1])[:12])
-          (out / 'groups.json').write_text(json.dumps(groups, indent=1), encoding='utf-8')
+          for e in entries: groups[e['group']] = groups.get(e['group'], 0) + 1
+          print('entries', len(entries), 'groups', len(groups))
+          # audio
+          snd = pathlib.Path('snd_wav')
+          audio = []
+          if snd.exists():
+              (out / 'audio').mkdir(parents=True, exist_ok=True)
+              for f in sorted(snd.iterdir()):
+                  if not f.is_file(): continue
+                  shutil.copy2(f, out / 'audio' / f.name)
+                  audio.append(dict(name=f.stem, file=f.name, bytes=f.stat().st_size, fmt=f.suffix.lstrip('.')))
+          (out / 'audio' / 'manifest.json').parent.mkdir(parents=True, exist_ok=True)
+          (out / 'audio' / 'manifest.json').write_text(json.dumps(dict(count=len(audio), items=audio), ensure_ascii=False, indent=1), encoding='utf-8')
+          print('audio', len(audio))
           PY
           du -sh site/${{ inputs.folder }}
 
@@ -122,53 +162,83 @@ jobs:
           <html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
           <title>Emilia VR 场景浏览</title>
           <style>
-          :root{--bg:#12141a;--panel:#1b1f28;--fg:#e6e8ee;--acc:#4ea1ff}
+          :root{--bg:#0f1116;--panel:#181c24;--fg:#e6e8ee;--acc:#4ea1ff}
           *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 system-ui,"Segoe UI",Roboto,sans-serif;overflow:hidden}
-          #side{position:fixed;left:0;top:0;bottom:0;width:300px;background:var(--panel);display:flex;flex-direction:column;border-right:1px solid #2a2f3a;transition:transform .2s;z-index:10}
+          #side{position:fixed;left:0;top:0;bottom:0;width:300px;background:var(--panel);display:flex;flex-direction:column;border-right:1px solid #262c38;transition:transform .2s;z-index:10}
           #side.folded{transform:translateX(-300px)}
-          #side h1{font-size:14px;margin:0;padding:12px 14px;border-bottom:1px solid #2a2f3a;display:flex;justify-content:space-between;align-items:center}
-          #q{margin:10px;padding:7px 9px;border-radius:6px;border:1px solid #2f3542;background:#151922;color:var(--fg)}
+          #side header{padding:10px 14px;border-bottom:1px solid #262c38}
+          #side h1{font-size:14px;margin:0 0 6px;display:flex;justify-content:space-between;align-items:center}
+          .tabs{display:flex;gap:6px}
+          .tab{flex:1;text-align:center;padding:5px 0;border-radius:6px;background:#20263333;cursor:pointer;color:#9aa4b6;font-size:12px}
+          .tab.on{background:#2b3a52;color:#cfe3ff}
+          #q{margin:10px;padding:7px 9px;border-radius:6px;border:1px solid #2c3342;background:#12161e;color:var(--fg)}
           #list{flex:1;overflow:auto;padding:0 8px 12px}
           .grp{margin:8px 0 4px;color:#8b94a6;font-size:11px;letter-spacing:.08em;text-transform:uppercase}
           .it{padding:6px 8px;border-radius:6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-          .it:hover{background:#242a35}.it.on{background:#2b3a52;color:#cfe3ff}
-          #fold{position:fixed;left:300px;top:50%;transform:translateY(-50%);background:var(--panel);border:1px solid #2a2f3a;border-left:0;border-radius:0 6px 6px 0;padding:10px 6px;cursor:pointer;z-index:11}
+          .it:hover{background:#222836}.it.on{background:#2b3a52;color:#cfe3ff}
+          #fold{position:fixed;left:300px;top:50%;transform:translateY(-50%);background:var(--panel);border:1px solid #262c38;border-left:0;border-radius:0 6px 6px 0;padding:10px 6px;cursor:pointer;z-index:11}
           #side.folded + #fold{left:0}
-          #info{position:fixed;right:12px;bottom:12px;background:rgba(27,31,40,.92);border:1px solid #2a2f3a;border-radius:8px;padding:10px 12px;max-width:320px;font-size:12px}
-          #hint{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:rgba(27,31,40,.92);padding:8px 14px;border-radius:8px;border:1px solid #2a2f3a}
+          #info{position:fixed;right:12px;bottom:12px;background:rgba(24,28,36,.94);border:1px solid #262c38;border-radius:8px;padding:10px 12px;max-width:330px;font-size:12px}
+          #hint{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:rgba(24,28,36,.94);padding:8px 14px;border-radius:8px;border:1px solid #262c38}
+          #audioPane{display:none;position:fixed;inset:0 0 0 300px;overflow:auto;padding:18px 22px}
+          .au{display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid #1f242e}
+          .au b{width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+          .au span{color:#8b94a6;font-size:11px;width:70px}
+          audio{flex:1;height:30px}
           canvas{display:block}
           </style></head><body>
-          <div id="side"><h1><span>Emilia VR 场景</span><span id="cnt" style="color:#8b94a6;font-weight:400"></span></h1>
-          <input id="q" placeholder="搜索模型…"><div id="list"></div></div>
+          <div id="side"><header><h1><span>Emilia VR</span><span id="cnt" style="color:#8b94a6;font-weight:400"></span></h1>
+          <div class="tabs"><div class="tab on" id="tabScene">场景模型</div><div class="tab" id="tabSound">音效试听</div></div></header>
+          <input id="q" placeholder="搜索…"><div id="list"></div></div>
           <div id="fold">‹</div>
           <div id="hint">点击左侧模型加载 · 拖拽旋转 · 滚轮缩放</div>
           <div id="info">未加载</div>
+          <div id="audioPane"></div>
           <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
           <script type="module">
           import * as THREE from 'three';
           import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
           import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+          import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
           const renderer=new THREE.WebGLRenderer({antialias:true});
           renderer.setPixelRatio(Math.min(devicePixelRatio,2));
           renderer.setSize(innerWidth,innerHeight);
           renderer.outputColorSpace=THREE.SRGBColorSpace;
+          renderer.toneMapping=THREE.ACESFilmicToneMapping;
+          renderer.toneMappingExposure=1.05;
+          renderer.shadowMap.enabled=true;
+          renderer.shadowMap.type=THREE.PCFSoftShadowMap;
           document.body.appendChild(renderer.domElement);
           const scene=new THREE.Scene();
-          scene.background=new THREE.Color(0x12141a);
-          scene.add(new THREE.HemisphereLight(0xffffff,0x334455,1.6));
-          const dl=new THREE.DirectionalLight(0xffffff,1.5);dl.position.set(3,6,4);scene.add(dl);
-          const cam=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.05,2000);
+          scene.background=new THREE.Color(0x0f1116);
+          const pmrem=new THREE.PMREMGenerator(renderer);
+          scene.environment=pmrem.fromScene(new RoomEnvironment(),0.04).texture;
+          scene.add(new THREE.HemisphereLight(0xffffff,0x2a3340,1.1));
+          const key=new THREE.DirectionalLight(0xffffff,2.2);
+          key.position.set(4,8,5);key.castShadow=true;
+          key.shadow.mapSize.set(2048,2048);key.shadow.bias=-0.0005;
+          key.shadow.camera.near=0.5;key.shadow.camera.far=60;
+          key.shadow.camera.left=-15;key.shadow.camera.right=15;key.shadow.camera.top=15;key.shadow.camera.bottom=-15;
+          scene.add(key);
+          const fill=new THREE.DirectionalLight(0xa8c8ff,0.6);fill.position.set(-5,4,-6);scene.add(fill);
+          const cam=new THREE.PerspectiveCamera(52,innerWidth/innerHeight,.05,3000);
           cam.position.set(3,2.2,4);
-          const ctl=new OrbitControls(cam,renderer.domElement);ctl.enableDamping=true;
-          const grid=new THREE.GridHelper(20,20,0x2a3340,0x1d242e);scene.add(grid);
+          const ctl=new OrbitControls(cam,renderer.domElement);ctl.enableDamping=true;ctl.maxPolarAngle=Math.PI*0.495;
+          const ground=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.MeshStandardMaterial({color:0x1a1f28,roughness:.95,metalness:0}));
+          ground.rotation.x=-Math.PI/2;ground.position.y=-0.001;ground.receiveShadow=true;scene.add(ground);
+          const grid=new THREE.GridHelper(40,40,0x2a3340,0x1b212b);grid.position.y=0.001;scene.add(grid);
           let cur=null;
           const loader=new GLTFLoader();
           function fit(obj){
             const box=new THREE.Box3().setFromObject(obj);
             const size=box.getSize(new THREE.Vector3()),c=box.getCenter(new THREE.Vector3());
             const r=Math.max(size.x,size.y,size.z)*.6||1;
-            cam.position.set(c.x+r*1.8,c.y+r*1.1,c.z+r*1.8);
+            cam.position.set(c.x+r*1.7,c.y+r*1.15,c.z+r*1.7);
             ctl.target.copy(c);ctl.update();
+            key.position.set(c.x+r*2,c.y+r*3,c.z+r*2);
+            key.target.position.copy(c);key.target.updateMatrixWorld();
+            scene.add(key.target);
+            obj.position.y-=box.min.y;
             return {size,c,r};
           }
           function load(rel,name){
@@ -178,21 +248,19 @@ jobs:
               cur=g.scene;scene.add(cur);
               let tris=0,verts=0,mats=new Set(),imgs=0;
               cur.traverse(o=>{
-                if(o.isMesh){const p=o.geometry.attributes.position;verts+=p?p.count:0;const idx=o.geometry.index;tris+=(idx?idx.count:(p?p.count:0))/3;if(o.material)mats.add(o.material.uuid);if(o.material&&o.material.map)imgs++;}
+                if(o.isMesh){o.castShadow=true;o.receiveShadow=true;const p=o.geometry.attributes.position;verts+=p?p.count:0;const idx=o.geometry.index;tris+=(idx?idx.count:(p?p.count:0))/3;if(o.material){mats.add(o.material.uuid);if(o.material.map)imgs++;}}
               });
               const f=fit(cur);
               document.getElementById('info').innerHTML=`<b>${name}</b><br>顶点 ${verts.toLocaleString()} · 三角面 ${Math.round(tris).toLocaleString()}<br>材质 ${mats.size} · 贴图引用 ${imgs}<br>尺寸 ${f.size.x.toFixed(2)} × ${f.size.y.toFixed(2)} × ${f.size.z.toFixed(2)}`;
               document.getElementById('hint').style.display='none';
             },x=>{},err=>{document.getElementById('info').textContent='加载失败: '+name;});
           }
-          let items=[];
-          fetch('manifest.json').then(r=>r.json()).then(m=>{
-            items=m.items;
-            document.getElementById('cnt').textContent=m.count+' 个模型';
-            render('');
-          });
+          let items=[], audios=[], tab='scene';
+          fetch('manifest.json').then(r=>r.json()).then(m=>{items=m.items;document.getElementById('cnt').textContent=m.count+' 模型';render('');});
+          fetch('audio/manifest.json').then(r=>r.json()).then(m=>{audios=m.items;buildAudio();}).catch(()=>{});
           function render(q){
             const list=document.getElementById('list');list.innerHTML='';
+            if(tab!=='scene') return;
             const gs={};
             items.filter(i=>!q||i.name.toLowerCase().includes(q)||i.group.toLowerCase().includes(q)).forEach(i=>{(gs[i.group]=gs[i.group]||[]).push(i)});
             Object.keys(gs).sort().forEach(g=>{
@@ -204,8 +272,30 @@ jobs:
               });
             });
           }
+          function buildAudio(){
+            const pane=document.getElementById('audioPane');pane.innerHTML='';
+            const h=document.createElement('div');h.className='grp';h.textContent='音效试听 ('+audios.length+')';pane.appendChild(h);
+            audios.forEach(a=>{
+              const row=document.createElement('div');row.className='au';
+              const b=document.createElement('b');b.textContent=a.name;b.title=a.file;
+              const s=document.createElement('span');s.textContent=a.fmt.toUpperCase()+' '+(a.bytes>1048576?(a.bytes/1048576).toFixed(1)+'M':Math.round(a.bytes/1024)+'K');
+              const au=document.createElement('audio');au.controls=true;au.preload='none';au.src='audio/'+encodeURIComponent(a.file);
+              row.append(b,s,au);pane.appendChild(row);
+            });
+          }
+          function switchTab(t){
+            tab=t;
+            document.getElementById('tabScene').classList.toggle('on',t==='scene');
+            document.getElementById('tabSound').classList.toggle('on',t==='sound');
+            document.getElementById('audioPane').style.display=t==='sound'?'block':'none';
+            document.getElementById('q').style.display=t==='scene'?'block':'none';
+            document.getElementById('list').style.display=t==='scene'?'block':'none';
+            if(t==='scene') render(document.getElementById('q').value.trim().toLowerCase());
+          }
+          document.getElementById('tabScene').onclick=()=>switchTab('scene');
+          document.getElementById('tabSound').onclick=()=>switchTab('sound');
           document.getElementById('q').oninput=e=>render(e.target.value.trim().toLowerCase());
-          document.getElementById('fold').onclick=()=>{const s=document.getElementById('side');s.classList.toggle('folded');document.getElementById('fold').textContent=s.classList.contains('folded')?'›':'‹';};
+          document.getElementById('fold').onclick=()=>{const s=document.getElementById('side');s.classList.toggle('folded');document.getElementById('fold').textContent=s.classList.contains('folded')?'›':'‹';document.getElementById('audioPane').style.left=s.classList.contains('folded')?'0':'300px';};
           addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
           (function loop(){requestAnimationFrame(loop);ctl.update();renderer.render(scene,cam);})();
           </script></body></html>
