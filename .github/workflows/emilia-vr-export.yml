@@ -30,6 +30,8 @@ env:
   CUE4PARSE_SKIP_NATIVE: "1"
   DOTNET_NOLOGO: "1"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  LC_ALL: "C.UTF-8"
+  LANG: "C.UTF-8"
   USMAP_URL: "https://github.com/ytpdre/usmap-dump/releases/download/emilia-dyn-7/5.0.3-20979098+++UE5+Release-5.0-EmiliasPLAYROOM.usmap"
   USMAP_SHA: "934ec3e050c7235a8a61167893bc4f00e305f27b8490c113b41174dbe996b69c"
 
@@ -68,24 +70,39 @@ jobs:
           ls -l vr.tar
           df -h /
 
+      - name: List tar members
+        run: |
+          set -uo pipefail
+          tar tvf vr.tar > /tmp/vrtv.txt 2>/tmp/vrtv.err || true
+          wc -l /tmp/vrtv.txt
+          echo "--- first 20 ---"
+          head -20 /tmp/vrtv.txt
+          echo "--- err ---"
+          head -5 /tmp/vrtv.err || true
+          grep -a -i 'vr' /tmp/vrtv.txt | head -20 || true
+
       - name: Extract vr paks
         run: |
           set -uo pipefail
-          tar tf vr.tar > /tmp/vrlist.txt 2>/dev/null || true
-          wc -l /tmp/vrlist.txt
-          grep -E 'EmiliasPLAYROOM_VR' /tmp/vrlist.txt | grep -E '/Paks/' > /tmp/vrpaks.txt || true
-          echo "vrpaks=$(wc -l < /tmp/vrpaks.txt)"
-          cat /tmp/vrpaks.txt | head -10
-          mkdir -p extracted
+          mkdir -p input/paks
+          # 1) 先按名精确提取
+          awk '{ $1=$2=$3=$4=$5=""; sub(/^ +/, ""); print }' /tmp/vrtv.txt | grep -a -i 'EmiliasPLAYROOM_VR' | grep -a '/Paks/' > /tmp/vrpaks.txt || true
+          echo "vp1=$(wc -l < /tmp/vrpaks.txt)"
+          head -12 /tmp/vrpaks.txt || true
           while IFS= read -r p; do
             [ -z "$p" ] && continue
-            tar xf vr.tar -C extracted "$p" 2>/dev/null || echo "skip $p"
+            tar xf vr.tar -C input/paks "$p" 2>/dev/null || echo "skip $p"
           done < /tmp/vrpaks.txt
-          echo "--- extracted tree ---"
-          find extracted -type f | head -20
-          mkdir -p input/paks
-          find extracted -type f -exec cp -f {} input/paks/ \; 2>/dev/null || true
-          ls -l input/paks
+          # 2) 兜底：通配符整体提取（locale 已设 C.UTF-8）
+          if [ -z "$(find input/paks -name '*.utoc' 2>/dev/null)" ]; then
+            echo "fallback: wildcard extract"
+            tar xf vr.tar -C input/paks --wildcards '*EmiliasPLAYROOM_VR*' 2>/dev/null || true
+          fi
+          echo "--- files ---"
+          find input/paks -type f | head -30
+          # 展平
+          find input/paks -mindepth 2 -type f -exec cp -f {} input/paks/ \; 2>/dev/null || true
+          ls -l input/paks | head -20
           rm -f vr.tar
           df -h /
 
