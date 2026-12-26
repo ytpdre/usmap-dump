@@ -6,19 +6,19 @@ on:
       mode:
         description: "probe | mesh | anim | static | sound | morph | all"
         required: true
-        default: "probe"
-      limit:
-        description: "max objects, 0 = unlimited"
-        required: false
-        default: "0"
-      filter:
-        description: "substring filter on package path"
+        default: "static"
+      filters:
+        description: "comma separated filters (run export once per filter)"
         required: false
         default: ""
+      limit:
+        description: "max objects per filter, 0 = unlimited"
+        required: false
+        default: "0"
       game:
         description: "force EGame"
         required: false
-        default: "GAME_UE5_0"
+        default: "GAME_UE5_1"
       vrtag:
         description: "release tag holding vr paks"
         required: false
@@ -42,7 +42,7 @@ concurrency:
 jobs:
   vrexport:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
 
@@ -73,9 +73,6 @@ jobs:
           ls -l vr.tar; df -h /
           tar xf vr.tar -C ex --no-same-owner 2>/dev/null || echo "extract partial"
           rm -f vr.tar
-          echo "--- extracted ---"
-          find ex -type f -printf '%s %f\n' | sort -k2 | head -20
-          # 扁平化文件名 -> 标准命名
           stage () {
             local src="$1" dst="$2"
             [ -f "$src" ] && cp -f "$src" "input/paks/$dst" && echo "stage $dst $(stat -c%s input/paks/$dst)"
@@ -90,7 +87,6 @@ jobs:
               *VR_Windows*global.ucas*) stage "$f" "global.ucas";;
             esac
           done < <(find ex -type f)
-          echo "--- input/paks ---"
           ls -l input/paks
           df -h /
 
@@ -104,30 +100,35 @@ jobs:
       - name: Build exporter
         run: dotnet build tools/EmiExport/EmiExport.csproj -c Release -v minimal
 
-      - name: Run export
+      - name: Run export loop
         run: |
           set -uo pipefail
           mkdir -p out
-          {
+          FILTERS="${{ inputs.filters }}"
+          if [ -z "$FILTERS" ]; then FILTERS=""; fi
+          IFS=',' read -ra FS <<< "$FILTERS"
+          if [ "${#FS[@]}" -eq 0 ] || [ -z "${FS[0]}" ]; then FS=(""); fi
+          for F in "${FS[@]}"; do
+            echo "===== filter [$F] =====" | tee -a out/run.log
             dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
               input/paks cue4/Mappings/real.usmap out \
-              "${{ inputs.mode }}" "${{ inputs.limit }}" "${{ inputs.filter }}" "${{ inputs.game }}"
-            echo "=== out tree ==="
-            find out -type f | head -120
-            du -sh out/* 2>/dev/null || true
-          } 2>&1 | tee out/run.log | tail -250 || echo "export-failed-continue"
+              "${{ inputs.mode }}" "${{ inputs.limit }}" "$F" "${{ inputs.game }}" 2>&1 \
+              | grep -aE "\[files\]|\[collect\]|\[counts\]|\[static\] total=|\[morph\]|\[sound\]|\[fail\]" | head -8 | tee -a out/run.log || true
+          done
+          echo "=== out summary ===" | tee -a out/run.log
+          du -sh out | tee -a out/run.log
+          find out -name '*.glb' | wc -l | tee -a out/run.log
+          find out -name '*.json' | wc -l | tee -a out/run.log
+          find out -name '*.bin' | wc -l | tee -a out/run.log
 
       - name: Package
         if: always()
         run: |
           set -uo pipefail
           mkdir -p pkg
-          [ -f out/run.log ] && cp out/run.log pkg/ || true
-          [ -f out/probe.txt ] && cp out/probe.txt pkg/ || true
-          if [ "${{ inputs.mode }}" != "probe" ]; then
-            tar czf - -C out . | split -b 90m - "pkg/emilia-vr-${{ inputs.mode }}-${GITHUB_RUN_NUMBER}.tar.gz.part" || true
-          fi
-          ls -l pkg
+          cp out/run.log pkg/ 2>/dev/null || true
+          tar czf - -C out . | split -b 90m - "pkg/emilia-vr-${{ inputs.mode }}-${GITHUB_RUN_NUMBER}.tar.gz.part" || true
+          ls -l pkg | head
 
       - name: Publish
         if: always()
@@ -135,7 +136,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
-          TAG="emilia-vr-${{ inputs.mode }}-${{ github.run_number }}"
-          gh release create "$TAG" --title "Emilia VR export ${{ inputs.mode }} #${{ github.run_number }}" --notes "mode=${{ inputs.mode }} filter=${{ inputs.filter }}" || true
+          TAG="emilia-vr-${{ inputs.mode }}-batch-${{ github.run_number }}"
+          gh release create "$TAG" --title "Emilia VR ${{ inputs.mode }} batch #${{ github.run_number }}" --notes "filters=${{ inputs.filters }} game=${{ inputs.game }}" || true
           gh release upload "$TAG" pkg/* --clobber || true
           echo "published $TAG"
