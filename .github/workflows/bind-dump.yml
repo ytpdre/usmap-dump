@@ -1,0 +1,114 @@
+name: UE5EA Bind Dump
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'comma separated target keywords (optional)'
+        required: false
+        default: ''
+permissions:
+  contents: read
+env:
+  CUE4PARSE_SKIP_NATIVE: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DEMO_ASSET_ID: "913703212"
+  DEMO_REPO: "ytpdre/usmap-dump"
+
+jobs:
+  bind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+
+      - name: setup dotnet
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+
+      - name: clone exporter fork
+        run: |
+          git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4 || git clone --depth 1 https://github.com/ytpdre/CUE4Parse.git cue4
+          ls cue4/tools/Ue5eaExport || true
+          ls cue4/Mappings | head -20
+
+      - name: fetch demo package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p input out
+          curl --retry 3 --retry-delay 5 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o input/demo.zip "https://api.github.com/repos/${DEMO_REPO}/releases/assets/${DEMO_ASSET_ID}"
+          ls -l input/demo.zip
+          sha256sum input/demo.zip
+
+      - name: extract containers
+        run: |
+          python3 - <<'PY'
+          import os, shutil, zipfile
+          os.makedirs("input/paks", exist_ok=True)
+          z = zipfile.ZipFile("input/demo.zip")
+          n = 0
+          for info in z.infolist():
+              if info.is_dir():
+                  continue
+              if not info.filename.lower().endswith((".utoc", ".ucas", ".pak")):
+                  continue
+              base = os.path.basename(info.filename)
+              with z.open(info) as src, open(os.path.join("input/paks", base), "wb") as dst:
+                  shutil.copyfileobj(src, dst, 1024 * 1024)
+              n += 1
+          print("extracted", n)
+          for f in sorted(os.listdir("input/paks")):
+              print(" ", f, os.path.getsize(os.path.join("input/paks", f)))
+          PY
+
+      - name: convert to legacy pak
+        continue-on-error: true
+        run: |
+          mkdir -p bin input/legacy
+          curl -sL -o bin/retoc.tar.xz https://github.com/trumank/retoc/releases/download/v0.1.5/retoc_cli-x86_64-unknown-linux-gnu.tar.xz
+          tar -xf bin/retoc.tar.xz -C bin
+          RETOC=$(find bin -name retoc -type f | head -1)
+          chmod +x "$RETOC"
+          "$RETOC" --version
+          "$RETOC" to-legacy input/paks input/legacy/legacy.pak 2>&1 | tail -20 || true
+          if [ ! -s input/legacy/legacy.pak ]; then
+            for VER in Initial DirectoryIndex PerfectHash; do
+              echo "=== attempt: --override-toc-version $VER"
+              "$RETOC" --override-toc-version "$VER" to-legacy input/paks input/legacy/legacy.pak 2>&1 | tail -20 || true
+              [ -s input/legacy/legacy.pak ] && break
+            done
+          fi
+          ls -l input/legacy || true
+
+      - name: build exporter
+        run: |
+          dotnet build cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release -v minimal
+
+      - name: run bindonly dump
+        run: |
+          if ls input/legacy/*.pak >/dev/null 2>&1; then PAKDIR="input/legacy"; else PAKDIR="input/paks"; fi
+          mkdir -p out/bind
+          USMAP="cue4/Mappings/MyProject-5.0.0-16433597.usmap"
+          ls -l "$USMAP" || USMAP=$(ls cue4/Mappings/*.usmap | head -1)
+          echo "[run] pakdir=$PAKDIR usmap=$USMAP"
+          dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- "$PAKDIR" "$USMAP" "out/bind" "GAME_UE5_EA_Legacy" "${{ inputs.targets }}" bindonly > out/bind.log 2>&1 || true
+          tail -60 out/bind.log || true
+          ls -l out/bind || true
+          wc -l out/bind/bindings_dump.txt 2>/dev/null || echo "no dump"
+          head -80 out/bind/bindings_dump.txt 2>/dev/null || true
+
+      - name: upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ue5ea-bind-dump
+          path: |
+            out/bind/bindings_dump.txt
+            out/bind.log
+            out/bind/**
+          if-no-files-found: warn
