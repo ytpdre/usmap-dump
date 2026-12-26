@@ -35,6 +35,10 @@ env:
   USMAP_URL: "https://github.com/ytpdre/usmap-dump/releases/download/emilia-dyn-7/5.0.3-20979098+++UE5+Release-5.0-EmiliasPLAYROOM.usmap"
   USMAP_SHA: "934ec3e050c7235a8a61167893bc4f00e305f27b8490c113b41174dbe996b69c"
 
+concurrency:
+  group: emilia-vr-export
+  cancel-in-progress: false
+
 jobs:
   vrexport:
     runs-on: ubuntu-latest
