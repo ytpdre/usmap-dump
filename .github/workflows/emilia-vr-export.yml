@@ -58,22 +58,28 @@ jobs:
           set -euo pipefail
           git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
 
-      - name: Fetch and split paks
+      - name: Fetch and extract by name list
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
-          mkdir -p dl ex_pc ex_vr
+          set -uo pipefail
+          mkdir -p dl ex_vr ex_pc
           gh release download "${{ inputs.vrtag }}" -R ytpdre/motion2 -D dl --clobber
           cat dl/vr-paks-1.tar.part* > vr.tar
           ls -l vr.tar; df -h /
-          # 全量提取 Paks 目录（PC + VR）
-          tar xf vr.tar -C ex_pc --wildcards '*PC/Game/EmiliasPLAYROOM/Content/Paks/*' 2>/dev/null || true
-          tar xf vr.tar -C ex_vr --wildcards '*EmiliasPLAYROOM_VR/Content/Paks/*' 2>/dev/null || true
-          find ex_pc -type f -exec cp -f {} ex_pc/ \; 2>/dev/null || true
+          tar tf vr.tar > /tmp/list.txt 2>/dev/null || true
+          wc -l /tmp/list.txt
+          head -15 /tmp/list.txt
+          grep -a 'EmiliasPLAYROOM_VR' /tmp/list.txt > /tmp/vr.txt || true
+          grep -a 'PC/Game' /tmp/list.txt > /tmp/pc.txt || true
+          echo "vrlist=$(wc -l < /tmp/vr.txt) pclist=$(wc -l < /tmp/pc.txt)"
+          cat /tmp/vr.txt | head -12
+          tar xf vr.tar -C ex_vr --no-wildcards -T /tmp/vr.txt 2>/dev/null || echo "vr extract partial"
+          tar xf vr.tar -C ex_pc --no-wildcards -T /tmp/pc.txt 2>/dev/null || echo "pc extract partial"
+          echo "--- ex_vr ---"; find ex_vr -type f -printf '%s %p\n' | head -12
+          echo "--- ex_pc ---"; find ex_pc -type f -printf '%s %p\n' | head -12
           find ex_vr -type f -exec cp -f {} ex_vr/ \; 2>/dev/null || true
-          echo "--- pc ---"; ls -l ex_pc | head -12
-          echo "--- vr ---"; ls -l ex_vr | head -12
+          find ex_pc -type f -exec cp -f {} ex_pc/ \; 2>/dev/null || true
           rm -f vr.tar
           df -h /
 
@@ -91,20 +97,20 @@ jobs:
         if: ${{ inputs.mode == 'probe' }}
         run: |
           set -uo pipefail
+          rm -f out_combo.log
           run_combo () {
             local name="$1"; shift
             rm -rf input; mkdir -p input/paks
-            for f in "$@"; do cp -f "$f" input/paks/ 2>/dev/null || true; done
+            for f in "$@"; do [ -f "$f" ] && cp -f "$f" input/paks/ 2>/dev/null; done
             echo "=== combo $name ===" | tee -a out_combo.log
-            ls -l input/paks | head -12 | tee -a out_combo.log
+            ls input/paks | tee -a out_combo.log
             dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
               input/paks cue4/Mappings/real.usmap out_$name probe 0 "" "${{ inputs.game }}" 2>&1 \
-              | grep -aE "\[files\]|\[collect\]|\[counts\]|loaderr" | head -6 | tee -a out_combo.log
+              | grep -aE "\[files\]|\[collect\]|\[counts\]|loaderr|Exception" | head -5 | tee -a out_combo.log
           }
-          mkdir -p out
-          run_combo vr ex_vr/*
-          run_combo vrmix ex_vr/* ex_pc/global.utoc ex_pc/global.ucas
-          run_combo pc ex_pc/*
+          run_combo vr ex_vr/*.utoc ex_vr/*.ucas ex_vr/*.pak
+          run_combo vrmix ex_vr/*.utoc ex_vr/*.ucas ex_vr/*.pak ex_pc/global.utoc ex_pc/global.ucas
+          run_combo pcmix ex_pc/*.utoc ex_pc/*.ucas ex_pc/*.pak
           echo "=== summary ==="; cat out_combo.log
 
       - name: Run export
@@ -112,7 +118,9 @@ jobs:
         run: |
           set -uo pipefail
           rm -rf input; mkdir -p input/paks out
-          cp -f ex_vr/* input/paks/ 2>/dev/null || true
+          cp -f ex_vr/*.utoc ex_vr/*.ucas ex_vr/*.pak input/paks/ 2>/dev/null || true
+          cp -f ex_pc/global.utoc ex_pc/global.ucas input/paks/ 2>/dev/null || true
+          ls input/paks
           {
             dotnet run --project tools/EmiExport/EmiExport.csproj -c Release --no-build -- \
               input/paks cue4/Mappings/real.usmap out \
