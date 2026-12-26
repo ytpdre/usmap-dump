@@ -104,10 +104,16 @@ jobs:
           fi
           echo "raw bins=$(find snd_raw -name '*.bin' | wc -l)"
           if [ "$(find snd_raw -name '*.bin' | wc -l)" -gt 0 ]; then
-            curl -fsSL --retry 3 -o vgm.zip https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip || true
+            URL1="https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip"
+            URL2="https://ghproxy.net/https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip"
+            for U in "$URL1" "$URL2"; do
+              curl -fsSL --retry 2 -m 120 -o vgm.zip "$U" && [ -s vgm.zip ] && echo "got vgm.zip $(stat -c%s vgm.zip)" && break
+            done
             mkdir -p vgm && unzip -o -q vgm.zip -d vgm 2>/dev/null || true
+            find vgm -maxdepth 2 -type f | head -10
             VGM=$(find vgm -type f -name 'vgmstream-cli' | head -1)
-            if [ -n "$VGM" ]; then chmod +x "$VGM"; fi
+            echo "VGM=$VGM"
+            if [ -n "$VGM" ]; then chmod +x "$VGM"; "$VGM" -h 2>&1 | head -3 || true; fi
             ok=0; fail=0
             for f in $(find snd_raw -name '*.bin'); do
               b=$(basename "$f" .bin)
