@@ -91,7 +91,7 @@ jobs:
           python3 - <<'PY'
           import json, pathlib, shutil, hashlib
           src = pathlib.Path('stage')
-          out = pathlib.Path('site/{{ inputs.folder }}')
+          out = pathlib.Path('site/${{ inputs.folder }}')
           (out / 'glb').mkdir(parents=True, exist_ok=True)
           entries = []
           for f in sorted(src.rglob('*.glb')):
