@@ -1,0 +1,219 @@
+name: Publish VR Viewer
+
+on:
+  workflow_dispatch:
+    inputs:
+      static_tag:
+        description: "VR static release tag (GLB)"
+        required: true
+        default: "emilia-vr-static-batch-20"
+      extra_tags:
+        description: "additional VR static tags, comma separated"
+        required: false
+        default: "emilia-vr-static-15,emilia-vr-static-16,emilia-vr-static-19"
+      folder:
+        description: "sub folder on site"
+        required: false
+        default: "vr"
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: publish-vr-viewer
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Mirror live site
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, urllib.request, concurrent.futures, sys
+          BASE = 'https://ytpdre.github.io/usmap-dump/'
+          def get(u):
+              for _ in range(3):
+                  try:
+                      with urllib.request.urlopen(u, timeout=60) as r: return r.read()
+                  except Exception: pass
+              raise RuntimeError(u)
+          man = json.loads(get(BASE + 'manifest.json'))
+          pathlib.Path('site').mkdir(exist_ok=True)
+          pathlib.Path('site/manifest.json').write_bytes(get(BASE + 'manifest.json'))
+          pathlib.Path('site/index.html').write_bytes(get(BASE))
+          prefix = man.get('glb_prefix') or 'glb'
+          rels = [x['out'] for x in man.get('meshes', [])] + [x['out'] for x in man.get('anims', [])]
+          fails = []
+          def dl(rel):
+              dst = pathlib.Path('site') / prefix / rel
+              if dst.exists() and dst.stat().st_size > 0: return None
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              try:
+                  dst.write_bytes(get(BASE + prefix + '/' + rel)); return None
+              except Exception:
+                  return rel
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+              for r in ex.map(dl, rels):
+                  if r: fails.append(r)
+          print('mirrored', len(rels) - len(fails), 'of', len(rels))
+          if fails: sys.exit('mirror incomplete: %d' % len(fails))
+          PY
+          du -sh site
+
+      - name: Fetch VR static packs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          mkdir -p dl stage
+          for T in ${{ inputs.static_tag }} $(echo "${{ inputs.extra_tags }}" | tr ',' ' '); do
+            [ -z "$T" ] && continue
+            echo "== $T"
+            gh release download "$T" -R "$GITHUB_REPOSITORY" -D dl --clobber 2>/dev/null || true
+            for f in dl/*.partaa dl/*.partab dl/*.partac; do
+              [ -f "$f" ] || continue
+              echo "extract $(basename $f)"
+              tar xzf "$f" -C stage 2>/dev/null || true
+              rm -f "$f"
+            done
+          done
+          echo "glb=$(find stage -name '*.glb' | wc -l)"
+          du -sh stage
+
+      - name: Build vr folder and viewer
+        run: |
+          set -uo pipefail
+          python3 - <<'PY'
+          import json, pathlib, shutil, hashlib
+          src = pathlib.Path('stage')
+          out = pathlib.Path('site/{{ inputs.folder }}')
+          (out / 'glb').mkdir(parents=True, exist_ok=True)
+          entries = []
+          for f in sorted(src.rglob('*.glb')):
+              rel = f.relative_to(src).as_posix()
+              # 去掉 static/ 前缀
+              if rel.startswith('static/'): rel = rel[len('static/'):]
+              dst = out / 'glb' / rel
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(f, dst)
+              parts = rel.split('/')
+              group = parts[1] if len(parts) > 2 and parts[0] == 'EmiliasPLAYROOM_VR' and parts[1] != 'Content' else (parts[2] if len(parts) > 2 else 'root')
+              entries.append(dict(path=rel, group=group, bytes=dst.stat().st_size, name=pathlib.Path(rel).stem))
+          man = dict(title='Emilia VR Scenes', generated='auto', count=len(entries), items=entries)
+          (out / 'manifest.json').write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding='utf-8')
+          print('entries', len(entries))
+          groups = {}
+          for e in entries: groups.setdefault(e['group'], 0)
+          for e in entries: groups[e['group']] += 1
+          print('groups', len(groups), sorted(groups.items(), key=lambda kv: -kv[1])[:12])
+          (out / 'groups.json').write_text(json.dumps(groups, indent=1), encoding='utf-8')
+          PY
+          du -sh site/${{ inputs.folder }}
+
+      - name: Write viewer html
+        run: |
+          cat > site/${{ inputs.folder }}/index.html <<'HTML'
+          <!doctype html>
+          <html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Emilia VR 场景浏览</title>
+          <style>
+          :root{--bg:#12141a;--panel:#1b1f28;--fg:#e6e8ee;--acc:#4ea1ff}
+          *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 system-ui,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+          #side{position:fixed;left:0;top:0;bottom:0;width:300px;background:var(--panel);display:flex;flex-direction:column;border-right:1px solid #2a2f3a;transition:transform .2s;z-index:10}
+          #side.folded{transform:translateX(-300px)}
+          #side h1{font-size:14px;margin:0;padding:12px 14px;border-bottom:1px solid #2a2f3a;display:flex;justify-content:space-between;align-items:center}
+          #q{margin:10px;padding:7px 9px;border-radius:6px;border:1px solid #2f3542;background:#151922;color:var(--fg)}
+          #list{flex:1;overflow:auto;padding:0 8px 12px}
+          .grp{margin:8px 0 4px;color:#8b94a6;font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+          .it{padding:6px 8px;border-radius:6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+          .it:hover{background:#242a35}.it.on{background:#2b3a52;color:#cfe3ff}
+          #fold{position:fixed;left:300px;top:50%;transform:translateY(-50%);background:var(--panel);border:1px solid #2a2f3a;border-left:0;border-radius:0 6px 6px 0;padding:10px 6px;cursor:pointer;z-index:11}
+          #side.folded + #fold{left:0}
+          #info{position:fixed;right:12px;bottom:12px;background:rgba(27,31,40,.92);border:1px solid #2a2f3a;border-radius:8px;padding:10px 12px;max-width:320px;font-size:12px}
+          #hint{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:rgba(27,31,40,.92);padding:8px 14px;border-radius:8px;border:1px solid #2a2f3a}
+          canvas{display:block}
+          </style></head><body>
+          <div id="side"><h1><span>Emilia VR 场景</span><span id="cnt" style="color:#8b94a6;font-weight:400"></span></h1>
+          <input id="q" placeholder="搜索模型…"><div id="list"></div></div>
+          <div id="fold">‹</div>
+          <div id="hint">点击左侧模型加载 · 拖拽旋转 · 滚轮缩放</div>
+          <div id="info">未加载</div>
+          <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+          <script type="module">
+          import * as THREE from 'three';
+          import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+          import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+          const renderer=new THREE.WebGLRenderer({antialias:true});
+          renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+          renderer.setSize(innerWidth,innerHeight);
+          renderer.outputColorSpace=THREE.SRGBColorSpace;
+          document.body.appendChild(renderer.domElement);
+          const scene=new THREE.Scene();
+          scene.background=new THREE.Color(0x12141a);
+          scene.add(new THREE.HemisphereLight(0xffffff,0x334455,1.6));
+          const dl=new THREE.DirectionalLight(0xffffff,1.5);dl.position.set(3,6,4);scene.add(dl);
+          const cam=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.05,2000);
+          cam.position.set(3,2.2,4);
+          const ctl=new OrbitControls(cam,renderer.domElement);ctl.enableDamping=true;
+          const grid=new THREE.GridHelper(20,20,0x2a3340,0x1d242e);scene.add(grid);
+          let cur=null;
+          const loader=new GLTFLoader();
+          function fit(obj){
+            const box=new THREE.Box3().setFromObject(obj);
+            const size=box.getSize(new THREE.Vector3()),c=box.getCenter(new THREE.Vector3());
+            const r=Math.max(size.x,size.y,size.z)*.6||1;
+            cam.position.set(c.x+r*1.8,c.y+r*1.1,c.z+r*1.8);
+            ctl.target.copy(c);ctl.update();
+            return {size,c,r};
+          }
+          function load(rel,name){
+            document.getElementById('info').textContent='加载中… '+name;
+            loader.load('glb/'+encodeURI(rel),g=>{
+              if(cur){scene.remove(cur);cur.traverse(o=>{o.geometry&&o.geometry.dispose();o.material&&(Array.isArray(o.material)?o.material.forEach(m=>m.dispose()):o.material.dispose())});}
+              cur=g.scene;scene.add(cur);
+              let tris=0,verts=0,mats=new Set(),imgs=0;
+              cur.traverse(o=>{
+                if(o.isMesh){const p=o.geometry.attributes.position;verts+=p?p.count:0;const idx=o.geometry.index;tris+=(idx?idx.count:(p?p.count:0))/3;if(o.material)mats.add(o.material.uuid);if(o.material&&o.material.map)imgs++;}
+              });
+              const f=fit(cur);
+              document.getElementById('info').innerHTML=`<b>${name}</b><br>顶点 ${verts.toLocaleString()} · 三角面 ${Math.round(tris).toLocaleString()}<br>材质 ${mats.size} · 贴图引用 ${imgs}<br>尺寸 ${f.size.x.toFixed(2)} × ${f.size.y.toFixed(2)} × ${f.size.z.toFixed(2)}`;
+              document.getElementById('hint').style.display='none';
+            },x=>{},err=>{document.getElementById('info').textContent='加载失败: '+name;});
+          }
+          let items=[];
+          fetch('manifest.json').then(r=>r.json()).then(m=>{
+            items=m.items;
+            document.getElementById('cnt').textContent=m.count+' 个模型';
+            render('');
+          });
+          function render(q){
+            const list=document.getElementById('list');list.innerHTML='';
+            const gs={};
+            items.filter(i=>!q||i.name.toLowerCase().includes(q)||i.group.toLowerCase().includes(q)).forEach(i=>{(gs[i.group]=gs[i.group]||[]).push(i)});
+            Object.keys(gs).sort().forEach(g=>{
+              const h=document.createElement('div');h.className='grp';h.textContent=g+' ('+gs[g].length+')';list.appendChild(h);
+              gs[g].forEach(i=>{
+                const d=document.createElement('div');d.className='it';d.textContent=i.name;d.title=i.path;
+                d.onclick=()=>{document.querySelectorAll('.it.on').forEach(x=>x.classList.remove('on'));d.classList.add('on');load(i.path,i.name);};
+                list.appendChild(d);
+              });
+            });
+          }
+          document.getElementById('q').oninput=e=>render(e.target.value.trim().toLowerCase());
+          document.getElementById('fold').onclick=()=>{const s=document.getElementById('side');s.classList.toggle('folded');document.getElementById('fold').textContent=s.classList.contains('folded')?'›':'‹';};
+          addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+          (function loop(){requestAnimationFrame(loop);ctl.update();renderer.render(scene,cam);})();
+          </script></body></html>
+          HTML
+          ls -l site/${{ inputs.folder }}/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - uses: actions/deploy-pages@v4
