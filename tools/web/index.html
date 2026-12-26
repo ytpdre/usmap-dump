@@ -129,8 +129,8 @@
 
 <script type="importmap">
 {"imports":{
-  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  "three":"https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"
 }}
 </script>
 <script type="module">
@@ -182,7 +182,7 @@ let MF = null;
 let curMesh = null;
 
 async function boot(){
-  const r = await fetch('manifest.json', {cache:'no-store'});
+  const [r] = await Promise.all([fetch('manifest.json', {cache:'no-store'}), loadPacks()]);
   MF = await r.json();
   baseUrl = MF.glb_prefix ? String(MF.glb_prefix).replace(/^\/+|\/+$/g, '') + '/' : '';
   $('#stat').textContent =
@@ -289,7 +289,91 @@ function resolveUrl(rel){
   if(/^([a-z]+:)?\/\//i.test(r) || r.charAt(0) === '/') return r;
   return baseUrl + r.replace(/^\.\//, '');
 }
-function loadGLB(rel){
+
+// ---------- GLB 取流：Release 单容器 + 快源 Range ----------
+// 站点 GLB 总量近 GB，github.io 直连常只有几 KB/s；改为从 Release 上的单容器按 Range
+// 只取目标文件字节，再交给 GLTFLoader.parse。快源按顺序尝试，全失败才回落 Pages 直连。
+const FALLBACK_SOURCES = [
+  'https://gh-proxy.com/',
+  'https://github.fxxk.dedyn.io/',
+  'https://gh.jsdelivr.fyi/'
+];
+let PACKS = null;
+
+async function loadPacks(){
+  try{
+    const r = await fetch('packs.json', {cache:'no-store'});
+    if(!r.ok) return;
+    const p = await r.json();
+    if(p && p.asset && p.files) PACKS = p;
+  }catch(e){ PACKS = null; }
+}
+
+function packFor(rel){
+  if(!PACKS || !PACKS.files) return null;
+  const k = String(rel || '').replace(/^\.\//, '');
+  return PACKS.files[k] || null;
+}
+
+const mbstr = n => (n / 1048576).toFixed(1) + 'MB';
+function pctStr(got, total){
+  return total ? `${mbstr(got)}/${mbstr(total)} ${Math.round(got / total * 100)}%` : '';
+}
+
+async function fetchPacked(rec, label){
+  const srcs = (PACKS.sources && PACKS.sources.length) ? PACKS.sources : FALLBACK_SOURCES;
+  const range = `bytes=${rec.off}-${rec.off + rec.len - 1}`;
+  let lastErr = null;
+  for(const s of srcs){
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 90000);
+    try{
+      const r = await fetch(s + PACKS.asset, {headers:{Range: range}, signal: ctl.signal});
+      if(r.status !== 206 && !r.ok) throw new Error('HTTP ' + r.status);
+      const buf = new Uint8Array(rec.len);
+      let got = 0, tick = 0;
+      if(r.body && r.body.getReader){
+        const rd = r.body.getReader();
+        for(;;){
+          const {done, value} = await rd.read();
+          if(done) break;
+          if(!value || !value.length) continue;
+          if(value.length > buf.length - got) throw new Error('响应超出预期长度');
+          buf.set(value, got); got += value.length;
+          const now = performance.now();
+          if(now - tick > 200){ tick = now; setLoad(`${label} ${pctStr(got, rec.len)}`); }
+        }
+      }else{
+        const ab = await r.arrayBuffer();
+        if(ab.byteLength > buf.length) throw new Error('响应超出预期长度');
+        buf.set(new Uint8Array(ab), 0); got = ab.byteLength;
+      }
+      if(got !== rec.len) throw new Error(`长度不符 ${got}/${rec.len}`);
+      clearTimeout(timer);
+      return buf.buffer;
+    }catch(e){
+      clearTimeout(timer);
+      lastErr = e;
+      console.warn('[pack] 快源失败', s, e && e.message);
+    }
+  }
+  throw lastErr || new Error('全部快源失败');
+}
+
+function parseGLB(buf){
+  return new Promise((res, rej) => loader.parse(buf, '', res, rej));
+}
+
+async function loadGLB(rel){
+  const rec = packFor(rel);
+  if(rec){
+    try{
+      const buf = await fetchPacked(rec, '加载模型');
+      return await parseGLB(buf);
+    }catch(e){
+      console.warn('[pack] 回退 Pages 直连', rel, e && e.message);
+    }
+  }
   const url = resolveUrl(rel);
   return new Promise((res, rej) => loader.load(url, res, undefined, rej));
 }

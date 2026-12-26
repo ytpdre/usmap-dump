@@ -26,6 +26,14 @@ on:
         description: '索引包回传 tag（留空=asset_tag）'
         default: ''
         required: false
+      build_packs:
+        description: '生成 GLB 单容器并回传 Release，供前端 Range 直取（站点免直连 github.io）'
+        type: boolean
+        default: true
+      packs_tag:
+        description: 'GLB 单容器所在 release tag'
+        default: 'usmap-glb'
+        required: false
 
 permissions:
   contents: write
@@ -158,6 +166,28 @@ jobs:
               raise SystemExit('manifest 中存在无法落盘的 GLB 路径')
           PY
 
+      - name: pack glb container
+        if: inputs.build_packs
+        run: |
+          set -e
+          python3 tools/web/mkglbpack.py --glb-dir site/glb --manifest site/manifest.json \
+            --bin usmap-glb.bin --out site/packs.json \
+            --asset-url "https://github.com/$GITHUB_REPOSITORY/releases/download/${{ inputs.packs_tag }}/usmap-glb.bin"
+          ls -lh usmap-glb.bin site/packs.json
+
+      - name: upload glb container
+        if: inputs.build_packs
+        run: |
+          set -e
+          TAG="${{ inputs.packs_tag }}"
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+              --title "usmap GLB container" \
+              --notes "静态站前端用 HTTP Range 直取的 GLB 单容器；索引见站点 packs.json"
+          fi
+          gh release upload "$TAG" usmap-glb.bin -R "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'
+
       - name: 统计
         run: python3 tools/web/stats.py site/manifest.json
 
@@ -168,6 +198,7 @@ jobs:
           [ -n "$TAG" ] || TAG="${{ inputs.asset_tag }}"
           FILES="index.html manifest.json .nojekyll"
           [ -f site/texmap.json ] && FILES="$FILES texmap.json"
+          [ -f site/packs.json ] && FILES="$FILES packs.json"
           ( cd site && 7z a -mx=9 ../emilia_web_index.7z $FILES > /dev/null )
           ls -l emilia_web_index.7z
           gh release upload "$TAG" emilia_web_index.7z -R "$GITHUB_REPOSITORY" --clobber
