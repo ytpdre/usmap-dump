@@ -23,6 +23,10 @@ on:
         description: "publish release zip"
         required: false
         default: "true"
+      pak_source:
+        description: "auto | legacy | paks (direct istore)"
+        required: false
+        default: "auto"
 
 permissions:
   contents: write
@@ -36,6 +40,7 @@ env:
   TEX_FILTER: ${{ inputs.tex_filter }}
   MODE: ${{ inputs.mode }}
   ASSET_ID: ${{ inputs.asset_id }}
+  PAK_SOURCE: ${{ inputs.pak_source }}
 
 jobs:
   extract:
@@ -126,8 +131,9 @@ jobs:
         run: |
           set -uo pipefail
           PAKDIR="input/paks"
-          if ls input/legacy/*.pak >/dev/null 2>&1; then PAKDIR="input/legacy"; fi
-          echo "[run] pakdir=$PAKDIR filter=${TEX_FILTER} mode=${MODE}"
+          if [ "${PAK_SOURCE}" = "legacy" ]; then PAKDIR="input/legacy"; fi
+          if [ "${PAK_SOURCE}" = "auto" ] && ls input/legacy/*.pak >/dev/null 2>&1; then PAKDIR="input/legacy"; fi
+          echo "[run] pakdir=$PAKDIR src=${PAK_SOURCE} targets=${TARGETS} filter=${TEX_FILTER} mode=${MODE}"
           GAME=GAME_UE5_EA_Legacy
           mkdir -p "out/try_$GAME"
           dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- \
