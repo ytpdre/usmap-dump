@@ -178,6 +178,7 @@ jobs:
           if snd.exists():
               (out / 'audio').mkdir(parents=True, exist_ok=True)
               wavstems = {p.stem for p in snd.rglob('*.wav')}
+              extra = [p for p in pathlib.Path('snd_raw').rglob('*.bin') if p.stem not in wavstems]
               for f in sorted(snd.rglob('*')):
                   if not f.is_file(): continue
                   if f.suffix == '.bin' and f.stem in wavstems: continue
@@ -185,6 +186,11 @@ jobs:
                   audio.append(dict(name=f.stem, file=f.name, bytes=f.stat().st_size, fmt=f.suffix.lstrip('.')))
           (out / 'audio' / 'manifest.json').parent.mkdir(parents=True, exist_ok=True)
           (out / 'audio' / 'manifest.json').write_text(json.dumps(dict(count=len(audio), items=audio), ensure_ascii=False, indent=1), encoding='utf-8')
+              for f in extra:
+                  try:
+                      shutil.copy2(f, out / 'audio' / f.name)
+                      audio.append(dict(name=f.stem, file=f.name, bytes=f.stat().st_size, fmt=f.suffix.lstrip('.')))
+                  except Exception: pass
           print('audio', len(audio))
           PY
           du -sh site/${{ inputs.folder }}
