@@ -66,7 +66,16 @@ jobs:
                   if r: fails.append(r)
           print('mirrored', len(rels) - len(fails), 'of', len(rels))
           if fails: sys.exit('mirror incomplete: %d' % len(fails))
+          for extra in ('packs.json', 'texmap.json'):
+              try:
+                  pathlib.Path('site/' + extra).write_bytes(get(BASE + extra))
+                  print('mirrored extra', extra)
+              except Exception:
+                  print('skip extra', extra)
           PY
+          # packs.json 若线上缺失，从 v5 release 取回（前端 Range 直取加速索引，缺失会自动回退直链）
+          [ -s site/packs.json ] || gh release download "emilia-gltf-v5-20261227" -R "$GITHUB_REPOSITORY" -p 'packs.json' -D site --clobber || true
+          ls -l site/packs.json 2>/dev/null || echo "no packs.json"
           du -sh site
 
       - name: Fetch VR static packs
