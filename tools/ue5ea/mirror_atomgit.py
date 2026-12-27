@@ -59,13 +59,16 @@ def main():
         print("release created", flush=True)
 
     assets = {x.get("name"): x for x in (rel.get("assets") or [])}
-    want = [f for f in FILES if os.path.isfile(os.path.join(a.dist, f))]
-    want += sorted(f for f in os.listdir(a.dist) if f.endswith(".zip"))
-    for name in want:
+    # AtomGit 会为 tag 自动生成同名源码包（<tag>.zip），整包必须改名上传，避免被 skip 成源码包
+    pairs = [(f, f) for f in FILES if os.path.isfile(os.path.join(a.dist, f))]
+    for f in sorted(x for x in os.listdir(a.dist) if x.endswith(".zip")):
+        remote = f if f.startswith("ue5ea-all7-previews-") else f"{a.tag}-bundle.zip"
+        pairs.append((f, remote))
+    for src, name in pairs:
         if name in assets:
             print(f"skip existing {name}", flush=True)
             continue
-        p = os.path.join(a.dist, name)
+        p = os.path.join(a.dist, src)
         q = f"{api}/releases/{urllib.parse.quote(a.tag)}/upload_url?file_name={urllib.parse.quote(name)}"
         try:
             slot = call(q, a.token)
