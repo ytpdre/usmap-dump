@@ -19,25 +19,19 @@ jobs:
 
       - name: Fetch pack
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          Write-Host "cwd=$(Get-Location)"
-          foreach ($d in @('dl','raw','out','pkg')) {
-            New-Item -ItemType Directory -Force -Path $d | Out-Null
-          }
-          try {
-            gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D dl --clobber 2>&1 | Write-Host
-          } catch {
-            Write-Host "download-error: $_"
-          }
-          Get-ChildItem dl | ForEach-Object { Write-Host "got $($_.Name) $($_.Length)" }
-          foreach ($f in Get-ChildItem dl -Filter *.part*) {
-            try {
-              tar -xzf $f.FullName -C raw
-              Write-Host "extracted $($f.Name)"
-            } catch { Write-Host "extract-error $($f.Name): $_" }
-            Remove-Item $f.FullName -Force -ErrorAction SilentlyContinue
+          foreach ($d in @('dl','raw','out','pkg')) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+          $tag = "${{ inputs.tag }}"
+          $api = "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
+          $rel = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent'='ps'; 'Authorization'="Bearer ${{ secrets.GITHUB_TOKEN }}" }
+          $assets = $rel.assets | Where-Object { $_.name -like '*.part*' }
+          Write-Host "assets=$($assets.Count)"
+          foreach ($a in $assets) {
+            $dst = Join-Path dl $a.name
+            Invoke-WebRequest -Uri $a.url -Headers @{ 'User-Agent'='ps'; 'Authorization'="Bearer ${{ secrets.GITHUB_TOKEN }}"; 'Accept'='application/octet-stream' } -OutFile $dst -TimeoutSec 600
+            Write-Host "got $($a.name) $((Get-Item $dst).Length)"
+            tar -xzf $dst -C raw
+            Remove-Item $dst -Force -ErrorAction SilentlyContinue
           }
           $bins = @(Get-ChildItem raw -Recurse -Filter *.bin)
           Write-Host "bins=$($bins.Count)"
