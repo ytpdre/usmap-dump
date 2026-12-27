@@ -35,20 +35,20 @@ jobs:
           VGM=""
           if command -v vgmstream-cli >/dev/null 2>&1; then VGM=$(command -v vgmstream-cli); fi
           if [ -z "$VGM" ]; then
-            sudo apt-get update -qq >/dev/null 2>&1 || true
-            sudo apt-get install -y -qq vgmstream-cli >/dev/null 2>&1 || true
-            VGM=$(command -v vgmstream-cli || true)
-          fi
-          if [ -z "$VGM" ]; then
-            for U in "https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip" "https://ghproxy.net/https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip"; do
-              curl -fsSL --retry 2 -m 120 -o vgm.zip "$U" && [ -s vgm.zip ] && break
+            for i in 1 2 3; do
+              curl -fsSL --retry 3 -m 180 -o vgm.zip "https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip" && [ -s vgm.zip ] && echo "zip ok try $i" && break
+              curl -fsSL -m 180 -o vgm.zip "https://ghproxy.net/https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip" && [ -s vgm.zip ] && echo "zip ok via mirror try $i" && break
+              sleep 5
             done
+            ls -l vgm.zip || true
             mkdir -p vgm && unzip -o -q vgm.zip -d vgm 2>/dev/null || true
+            find vgm -maxdepth 2 -type f | head -5
             VGM=$(find vgm -type f -name 'vgmstream-cli' | head -1)
             [ -n "$VGM" ] && chmod +x "$VGM"
           fi
           echo "VGM=$VGM" | tee vgm_path.txt
-          [ -n "$VGM" ] && "$VGM" -h 2>&1 | head -3 || true
+          if [ -z "$VGM" ]; then echo "NO_VGM"; exit 1; fi
+          "$VGM" -h 2>&1 | head -3 || true
 
       - name: Byteorder matrix
         run: |
