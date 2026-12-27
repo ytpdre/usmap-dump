@@ -39,6 +39,7 @@ jobs:
           (make -j"$(nproc)" vgmstream-cli > /tmp/make.log 2>&1 || make -j"$(nproc)" > /tmp/make.log 2>&1) || true
           tail -25 /tmp/make.log || true
           VGM=$(find . -type f -name 'vgmstream-cli' -perm -u+x 2>/dev/null | head -1)
+          if [ -n "$VGM" ]; then VGM=$(realpath "$VGM"); fi
           echo "VGM=$VGM" | tee ../vgm_src.txt
           [ -n "$VGM" ] && "$VGM" -h 2>&1 | head -3 || echo "no source build"
 
