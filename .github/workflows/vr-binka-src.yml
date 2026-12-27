@@ -28,26 +28,25 @@ jobs:
           for f in dl/*.part*; do tar xzf "$f" -C raw 2>/dev/null || true; rm -f "$f"; done
           echo "bins=$(find raw -name '*.bin' | wc -l)"
 
-      - name: Build vgmstream from source
+      - name: Build vgmstream (make)
         run: |
           set -uo pipefail
           sudo apt-get update -qq >/dev/null 2>&1 || true
-          sudo apt-get install -y -qq build-essential cmake git >/dev/null 2>&1 || echo "apt failed"
+          sudo apt-get install -y -qq build-essential git >/dev/null 2>&1 || echo "apt failed"
           git clone --depth 1 https://github.com/vgmstream/vgmstream.git vgsrc 2>&1 | tail -2 || echo "clone failed"
-          if [ -d vgsrc ]; then
-            cd vgsrc
-            cmake -B build -DCMAKE_BUILD_TYPE=Release -DUSE_MPEG=OFF -DUSE_VORBIS=OFF -DUSE_OPUS=OFF -DUSE_FDKAAC=OFF -DUSE_MAIATRAC3PLUS=OFF -DBUILD_AUDACIOUS=OFF -DBUILD_V123=OFF > /tmp/cmake.log 2>&1 || tail -20 /tmp/cmake.log
-            cmake --build build -j"$(nproc)" > /tmp/make.log 2>&1 || tail -30 /tmp/make.log
-            find build -maxdepth 3 -type f -name 'vgmstream-cli' -o -maxdepth 3 -type f -name 'vgmstream_cli' | head -5
-          fi
-          VGM=$(find vgsrc/build -type f \( -name 'vgmstream-cli' -o -name 'vgmstream_cli' \) 2>/dev/null | head -1)
-          echo "VGM=$VGM" | tee vgm_src.txt
+          ls vgsrc | head -10
+          cd vgsrc
+          (make -j"$(nproc)" vgmstream-cli > /tmp/make.log 2>&1 || make -j"$(nproc)" > /tmp/make.log 2>&1) || true
+          tail -25 /tmp/make.log || true
+          VGM=$(find . -type f -name 'vgmstream-cli' -perm -u+x 2>/dev/null | head -1)
+          echo "VGM=$VGM" | tee ../vgm_src.txt
           [ -n "$VGM" ] && "$VGM" -h 2>&1 | head -3 || echo "no source build"
 
       - name: Decode with source build
         run: |
           set -uo pipefail
           VGM=$(sed 's/^VGM=//' vgm_src.txt)
+          echo "using VGM=$VGM"
           mkdir -p out
           ok=0; fail=0
           : > results.tsv
@@ -61,7 +60,7 @@ jobs:
             printf "%s\t%s\t%s\t%s\n" "$b" "$head" "$r" "$sz" >> results.tsv
           done
           echo "src_ok=$ok src_fail=$fail"
-          head -10 results.tsv
+          head -12 results.tsv
           du -sh out 2>/dev/null || true
 
       - name: Publish
@@ -77,6 +76,6 @@ jobs:
           tar czf pkg/vr-binka-src-wav.tar.gz -C out . 2>/dev/null || true
           ls -l pkg
           TAG="vr-binka-src-${{ github.run_number }}"
-          gh release create "$TAG" --title "VR binka source-build probe #${{ github.run_number }}" --notes "src=${{ inputs.tag }}" || true
+          gh release create "$TAG" --title "VR binka source build #${{ github.run_number }}" --notes "src=${{ inputs.tag }}" || true
           gh release upload "$TAG" pkg/* --clobber || true
           echo "published $TAG"
