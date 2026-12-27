@@ -41,10 +41,21 @@ def main():
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
+        try:
+            head = call(f"{api}/branches/main", a.token)["commit"]["id"]
+        except Exception:
+            head = "main"
+        note = open(a.notes_file, encoding="utf-8").read() if a.notes_file else ""
+        if not note.strip():
+            note = (a.title or a.tag) + "\n\nUE5EA 七模型带贴图 GLB（CI 构建，含 LAPIN 语义贴图重建）；几何与基线一致。"
         body = json.dumps({"tag_name": a.tag, "name": a.title or a.tag,
-                           "body": open(a.notes_file, encoding="utf-8").read() if a.notes_file else "",
-                           "target_commitish": "main"}, ensure_ascii=False).encode()
-        rel = call(f"{api}/releases", a.token, "POST", body)
+                           "body": note,
+                           "target_commitish": head}, ensure_ascii=False).encode()
+        try:
+            rel = call(f"{api}/releases", a.token, "POST", body)
+        except urllib.error.HTTPError as e:
+            print("create release fail", e.code, e.read()[:400], flush=True)
+            raise
         print("release created", flush=True)
 
     assets = {x.get("name"): x for x in (rel.get("assets") or [])}
