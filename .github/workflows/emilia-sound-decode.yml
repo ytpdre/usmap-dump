@@ -29,7 +29,11 @@ jobs:
           mkdir -p dl snd
           gh release download "${{ inputs.tag }}" -R "$GITHUB_REPOSITORY" -D dl --clobber
           ls -l dl
-          cat dl/*.partaa dl/*.partab > pack.tar.gz
+          shopt -s nullglob
+          parts=(dl/*.part*)
+          echo "parts=${#parts[@]}"
+          cat "${parts[@]}" > pack.tar.gz
+          ls -l pack.tar.gz
           tar xzf pack.tar.gz -C snd
           echo "files=$(find snd -type f | wc -l)"
           find snd -maxdepth 2 -type f | head -10
