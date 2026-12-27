@@ -7,16 +7,21 @@ on:
     inputs:
       base_tag:
         description: 基线 Release tag（未变的模型直接沿用该版本字节）
-        default: ue5ea-models-all7-textured-v7-20261227
+        default: ue5ea-models-all7-textured-v10-20261227
         required: true
       out_tag:
         description: 本次产出 Release tag
-        default: ue5ea-models-all7-textured-v8-20261227
+        default: ue5ea-models-all7-textured-v11-20261227
         required: true
       date:
         description: manifest 内日期（固定值可复现字节）
         default: "2026-12-27"
         required: true
+      rebind:
+        description: 六人物贴图语义重绑（按部件语义修正误用贴图，几何不变）
+        type: choice
+        options: ["true", "false"]
+        default: "true"
       publish_release:
         description: 发布到 GitHub Release
         type: choice
@@ -58,12 +63,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          EXTRA=""
+          if [ "${{ github.event.inputs.rebind }}" = "false" ]; then EXTRA="--no-rebind"; fi
           python tools/ue5ea/build_release.py \
             --repo "${{ github.repository }}" \
             --base-tag "${{ github.event.inputs.base_tag }}" \
             --out-tag "${{ github.event.inputs.out_tag }}" \
             --date "${{ github.event.inputs.date }}" \
-            --out-dir dist --workdir .ue5ea
+            --out-dir dist --workdir .ue5ea $EXTRA
 
       - name: Verify SHA256SUMS
         run: |
@@ -80,6 +87,8 @@ jobs:
             dist/*.zip
             dist/previews/*.png
             dist/summary.json
+            dist/audit/*.csv
+            dist/audit/*.md
           retention-days: 30
 
       - name: Publish GitHub Release
@@ -112,7 +121,7 @@ jobs:
           python tools/ue5ea/update_pages.py \
             --site-repo ytpdre/tlrd \
             --tag "${{ github.event.inputs.out_tag }}" \
-            --subtitle "6 人物 + 1 车辆 · 带贴图 GLB · LAPIN 贴图重建（CI 构建）" \
+            --subtitle "6 人物 + 1 车辆 · 带贴图 GLB · 语义重绑 + LAPIN 重建（CI 构建）" \
             --dist dist
 
       - name: Summary

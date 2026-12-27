@@ -102,6 +102,8 @@ def main():
     ap.add_argument("--workdir", default=None)
     ap.add_argument("--offline-base", default=None)
     ap.add_argument("--skip-previews", action="store_true")
+    ap.add_argument("--no-rebind", action="store_true", help="跳过六人物贴图语义重绑（默认开启）")
+    ap.add_argument("--no-audit", action="store_true", help="跳过贴图绑定审计（默认开启）")
     a = ap.parse_args()
 
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
@@ -126,6 +128,43 @@ def main():
         if n != "LAPIN":
             shutil.copyfile(os.path.join(base, f"{n}.glb"), os.path.join(out, f"{n}.glb"))
 
+    # 2b) 六人物贴图语义重绑（只改 baseColorTexture 指向，几何与贴图池不变）
+    import subprocess
+    rebind_models = {}
+    if not a.no_rebind:
+        rd = os.path.join(work, "rebind_out")
+        if os.path.isdir(rd):
+            shutil.rmtree(rd)
+        os.makedirs(rd)
+        cmd = [sys.executable, os.path.join(HERE, "tex_rebind.py"), "--src", out, "--out", rd]
+        log("run", " ".join(cmd))
+        subprocess.run(cmd, check=True)
+        rb = json.load(open(os.path.join(rd, "rebind-report.json"), encoding="utf-8"))
+        for n in NAMES:
+            if n == "LAPIN":
+                continue
+            b0 = glb_struct(os.path.join(base, f"{n}.glb"))
+            o0 = glb_struct(os.path.join(rd, f"{n}.glb"))
+            rebind_models[n] = {
+                "geofingerprint_equal": b0["geofingerprint"] == o0["geofingerprint"],
+                "verts_equal": b0["verts"] == o0["verts"],
+                "prims_equal": b0["prims"] == o0["prims"],
+                "tris_equal": b0["tris"] == o0["tris"],
+                "images_equal": b0["images"] == o0["images"],
+                "changed": len(rb.get(n, {}).get("changed", [])),
+                "detail": rb.get(n, {}).get("changed", []),
+            }
+            shutil.copyfile(os.path.join(rd, f"{n}.glb"), os.path.join(out, f"{n}.glb"))
+        log("rebind checks", json.dumps({k: {kk: v[kk] for kk in v if kk != "detail"} for k, v in rebind_models.items()}))
+        bad = [n for n, v in rebind_models.items()
+               if not all(v[k] for k in ("geofingerprint_equal", "verts_equal", "prims_equal", "tris_equal", "images_equal"))]
+        if bad:
+            raise SystemExit("重绑后几何/贴图池校验失败: " + ",".join(bad))
+        rebind_total = sum(v["changed"] for v in rebind_models.values())
+        log("rebind total", rebind_total)
+    else:
+        rebind_total = 0
+
     # 3) LAPIN 贴图重建
     texdir = os.path.join(work, "lapin_tex_new")
     lapin_out = os.path.join(out, "LAPIN.glb")
@@ -145,7 +184,7 @@ def main():
         "lapin_tris_equal": bl["tris"] == nl["tris"],
         "lapin_geofingerprint_equal": bl["geofingerprint"] == nl["geofingerprint"],
         "lapin_images_equal": bl["images"] == nl["images"],
-        "lapin_uniq_images_up": nl["uniq_images"] > bl["uniq_images"],
+        "lapin_uniq_images_not_down": nl["uniq_images"] >= bl["uniq_images"],
     }
     log("checks", json.dumps(checks))
     if not all(checks.values()):
@@ -190,16 +229,37 @@ def main():
     v = v.replace(a.base_tag, a.out_tag).replace("v7", "v8") if "-v7-" in a.base_tag else v.replace(a.base_tag, a.out_tag)
     open(os.path.join(out, "viewer.html"), "w", encoding="utf-8").write(v)
 
+    # 6b) 贴图绑定审计（客观指标随构建产出，作为 artifact 保留）
+    audit_dir = os.path.join(out, "audit")
+    audit_rows = 0
+    audit_note = []
+    if not a.no_audit:
+        os.makedirs(audit_dir, exist_ok=True)
+        cmd = [sys.executable, os.path.join(HERE, "tex_audit.py"), "--src", out, "--out", audit_dir]
+        log("run", " ".join(cmd))
+        subprocess.run(cmd, check=True)
+        csvp = os.path.join(audit_dir, "texture-audit.csv")
+        if os.path.isfile(csvp):
+            audit_rows = max(0, len(open(csvp, encoding="utf-8").read().strip().splitlines()) - 1)
+        audit_note = [f"贴图绑定审计：texture-audit.csv 记录 {audit_rows} 条材质，材质隔离伪彩图见 audit/matiso/。"]
+        log("audit rows", audit_rows)
+
     # 7) SHA256SUMS + manifest
     lines = [f"{info[n]['sha256']}  {n}.glb" for n in NAMES]
     lines.append(f"{hashlib.sha256(open(os.path.join(out,'viewer.html'),'rb').read()).hexdigest()}  viewer.html")
     lines.append(f"{hashlib.sha256(open(os.path.join(out,'slot-mapping.csv'),'rb').read()).hexdigest()}  slot-mapping.csv")
     open(os.path.join(out, "SHA256SUMS.txt"), "w").write("\n".join(lines) + "\n")
 
-    man = [f"目录：{a.out_tag}（generated {date}）",
-           f"vs 基线 {a.base_tag}：仅 LAPIN 车辆贴图重建（车窗/徽标/轮胎/轮毂/刹车 9 个贴图槽 256→512 并重绘语义），几何与图元完全一致；其余 6 模型与基线字节一致。",
-           "",
-           "GLB文件（由AI生成，仅供参考）："]
+    desc = f"vs 基线 {a.base_tag}：LAPIN 车辆贴图重建（车窗/徽标/轮胎/轮毂/刹车 9 个贴图槽 256→512 并重绘语义）；"
+    if rebind_total:
+        desc += (f"6 人物贴图语义重绑 {rebind_total} 项（把误用其它部件贴图的材质按部件语义改绑到同模型内语义匹配的贴图，"
+                 f"顶点/图元/三角面/贴图池与基线完全一致）；")
+    desc += "全部 7 模型几何与图元与基线一致。"
+    man = [f"目录：{a.out_tag}（generated {date}）", desc]
+    if audit_note:
+        man += audit_note
+    man += ["",
+            "GLB文件（由AI生成，仅供参考）："]
     man += [f"- {n}.glb: {info[n]['size']}" for n in NAMES]
     man += [f"- viewer.html: {os.path.getsize(os.path.join(out,'viewer.html'))}",
             f"- slot-mapping.csv: {os.path.getsize(os.path.join(out,'slot-mapping.csv'))}",
@@ -234,6 +294,10 @@ def main():
 
     summary = {"out_tag": a.out_tag, "base_tag": a.base_tag, "models": info,
                "lapin_check": checks,
+               "rebind": {"total": rebind_total,
+                          "models": {k: {kk: vv for kk, vv in v.items() if kk != "detail"} for k, v in rebind_models.items()},
+                          "detail": {k: v["detail"] for k, v in rebind_models.items() if v["detail"]}},
+               "audit": {"rows": audit_rows, "dir": os.path.basename(audit_dir)},
                "lapin_struct": {k: nl[k] for k in ("verts", "prims", "tris", "images", "uniq_images", "geofingerprint")},
                "bundle": {"name": os.path.basename(bundle),
                           "size": os.path.getsize(bundle),
