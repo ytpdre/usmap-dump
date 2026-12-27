@@ -60,8 +60,10 @@ jobs:
       - name: Decode matrix
         shell: pwsh
         run: |
-          $cli = (Get-Content cli.txt) -replace '^CLI=', ''
-          Write-Host "using $cli"
+          $raw = (Get-Content cli.txt -Raw)
+          $cli = ($raw -replace '^CLI=', '').Trim() -replace [char]0xFEFF, ''
+          Write-Host "using [$cli]"
+          if (-not (Test-Path $cli)) { Write-Host "cli missing, abort"; throw "cli missing: $cli" }
           $rows = @("name`thead`tresult`tsize")
           $ok = 0; $fail = 0
           Get-ChildItem raw -Recurse -Filter *.bin | Sort-Object Name | ForEach-Object {
