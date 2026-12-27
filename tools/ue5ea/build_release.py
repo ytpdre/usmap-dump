@@ -209,19 +209,28 @@ def main():
             "NOTE: preview PNG are software-rasterized front/back/side; LAPIN_front/back 为本次新渲染。"]
     open(os.path.join(out, "manifest.txt"), "w", encoding="utf-8").write("\n".join(man) + "\n")
 
-    # 8) 打包
+    # 8) 打包（固定时间戳与属性，保证同输入可复现字节）
+    FIXED = tuple(int(x) for x in a.date.split("-")) + (0, 0, 0)  # 2026-12-27 -> (2026,12,27,0,0,0)
+
+    def add(z, src, arc):
+        zi = zipfile.ZipInfo(arc, date_time=FIXED)
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        zi.external_attr = 0o100644 << 16
+        with open(src, "rb") as f:
+            z.writestr(zi, f.read())
+
     bundle = os.path.join(out, f"{a.out_tag}.zip")
     with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as z:
         for n in NAMES:
-            z.write(os.path.join(out, f"{n}.glb"), f"{n}.glb")
+            add(z, os.path.join(out, f"{n}.glb"), f"{n}.glb")
         for f in ("viewer.html", "slot-mapping.csv", "SHA256SUMS.txt", "manifest.txt"):
-            z.write(os.path.join(out, f), f)
+            add(z, os.path.join(out, f), f)
         for f in sorted(os.listdir(prev_dir)):
-            z.write(os.path.join(prev_dir, f), f"previews/{f}")
+            add(z, os.path.join(prev_dir, f), f"previews/{f}")
     prevzip_out = os.path.join(out, f"ue5ea-all7-previews-{a.out_tag.replace('ue5ea-models-all7-textured-','')}.zip")
     with zipfile.ZipFile(prevzip_out, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(os.listdir(prev_dir)):
-            z.write(os.path.join(prev_dir, f), f)
+            add(z, os.path.join(prev_dir, f), f)
 
     summary = {"out_tag": a.out_tag, "base_tag": a.base_tag, "models": info,
                "lapin_check": checks,
