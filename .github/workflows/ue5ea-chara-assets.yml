@@ -111,6 +111,14 @@ jobs:
           fi
           ls -l input/legacy || true
 
+      - name: Install native libs
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libfontconfig1 libfreetype6 libx11-6 libice6 libsm6 >/dev/null
+          ldconfig -p | grep -E "libfontconfig|libfreetype" | head -3
+
       - name: Build exporter
         run: dotnet build cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release -v minimal
 
@@ -139,6 +147,9 @@ jobs:
           find "out/try_$GAME/raw" -type f -printf '%P\t%s\n' 2>/dev/null | sort > out/raw-list.txt || true
           wc -l out/textures-meta.txt out/png-list.txt out/raw-list.txt
           ( cd "out/try_$GAME" && find . -type f -print0 | xargs -0 sha256sum ) > out/SHA256SUMS.txt || true
+          for f in out/textures-meta.txt out/png-list.txt out/raw-list.txt out/SHA256SUMS.txt; do
+            [ -s "$f" ] || echo "(empty)" > "$f"
+          done
 
       - name: Pack
         run: |
