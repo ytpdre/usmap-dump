@@ -85,28 +85,40 @@ jobs:
       - name: verify v5 fixes
         run: |
           python3 - <<'PY'
-          import json, struct, os, glob
+          import json, struct, os, glob, random
           root = glob.glob('extgltf/**/manifest.json', recursive=True)[0]
           base = os.path.dirname(root)
           d = json.load(open(root, encoding='utf-8'))
           print('counts', d.get('counts'))
           print('pipeline', d.get('pipeline'))
+
+          def load_glb(p):
+              with open(p, 'rb') as f:
+                  magic, ver, length = struct.unpack('<III', f.read(12))
+                  assert magic == 0x46546C67, 'not glb: %s' % p
+                  clen, ctype = struct.unpack('<II', f.read(8))
+                  return json.loads(f.read(clen).decode('utf-8'))
+
+          anims = d['anims']
+          sample = anims if len(anims) <= 30 else random.Random(0).sample(anims, 30)
           bad = []
-          for a in d['anims'][:8]:
+          for a in sample:
               p = os.path.join(base, a['out'])
-              g = json.load(open(p, encoding='utf-8'))
+              g = load_glb(p)
               ok = True
-              for s in g['animations'][0]['samplers'][:3]:
+              for s in g['animations'][0]['samplers'][:4]:
                   acc = g['accessors'][s['input']]
-                  if acc['min'][0] == acc['max'][0]:
+                  mn, mx = acc.get('min'), acc.get('max')
+                  if not mn or not mx or mn[0] == mx[0]:
                       ok = False
-              print('%-60s dur=%s timeline_ok=%s' % (a['name'][:60], a.get('dur'), ok))
               if not ok:
                   bad.append(a['name'])
+              print('%-58s frames=%-5s dur=%-8s rate=%-8s timeline_ok=%s' %
+                    (a['name'][:58], a.get('frames'), a.get('dur'), a.get('rate'), ok))
           if bad:
               raise SystemExit('时间轴仍为常量的动画: %s' % bad[:3])
-          statics = sum(1 for a in d['anims'] if a.get('static'))
-          print('anims=%d static=%d 时间轴抽检全部正常' % (len(d['anims']), statics))
+          statics = sum(1 for a in anims if a.get('static'))
+          print('total_anims=%d sampled=%d static=%d -> 时间轴抽检全部正常' % (len(anims), len(sample), statics))
           PY
 
       - name: build site index
