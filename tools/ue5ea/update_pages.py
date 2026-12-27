@@ -8,7 +8,8 @@ import argparse, base64, hashlib, json, os, re, sys, urllib.error, urllib.reques
 
 UA = {"User-Agent": "ue5ea-ci-pages"}
 NAMES = ["HARUNA", "MOMO", "YUI", "MIKAN", "YAMI", "TIA", "LAPIN"]
-SITE_FRAGMENT = {"MIKAN"}  # 站点以分片形式存放，不直接覆盖整文件
+SITE_FRAGMENT = {"MIKAN"}  # 站点以分片形式存放：整文件与 part 分片一并刷新
+PART_SIZE = 12582912  # part1 固定 12MiB，剩余为 part2
 
 
 def call(url, token, method="GET", data=None):
@@ -59,15 +60,23 @@ def main():
     size = {n: os.path.getsize(os.path.join(dist, f"{n}.glb")) for n in NAMES}
 
     # 待提交文件：path -> 本地路径
+    # 待提交文件：path -> bytes 或本地路径；分片模型同时刷新整文件与 part 分片与预览
     payload = {}
     for n in NAMES:
+        p = os.path.join(dist, f"{n}.glb")
+        with open(p, "rb") as f:
+            data = f.read()
+        payload[f"glb/{n}.glb"] = data
         if n in SITE_FRAGMENT:
-            continue
-        payload[f"glb/{n}.glb"] = os.path.join(dist, f"{n}.glb")
+            parts = [data[o:o + PART_SIZE] for o in range(0, len(data), PART_SIZE)]
+            if len(parts) != 2:
+                sys.exit(f"{n}: 分片数 {len(parts)} != 2，前端仅支持 part1+part2")
+            for i, b in enumerate(parts, 1):
+                payload[f"glb/{n}.part{i}"] = b
         for v in ("front", "back"):
-            p = os.path.join(dist, "previews", f"{n}_{v}.png")
-            if os.path.isfile(p):
-                payload[f"previews/{n}_{v}.png"] = p
+            pp = os.path.join(dist, "previews", f"{n}_{v}.png")
+            if os.path.isfile(pp):
+                payload[f"previews/{n}_{v}.png"] = pp
     for f in ("viewer.html", "manifest.txt", "slot-mapping.csv"):
         p = os.path.join(dist, f)
         if os.path.isfile(p):
@@ -84,7 +93,7 @@ def main():
     entries = []
     changed = []
     for path, local in payload.items():
-        data = open(local, "rb").read()
+        data = local if isinstance(local, bytes) else open(local, "rb").read()
         if have.get(path) == blob_sha(data):
             continue
         b = call(f"{api}/git/blobs", tok, "POST", json.dumps(
@@ -125,6 +134,9 @@ def main():
         if n in sha256:
             m["size"] = size[n]
             m["sha256"] = sha256[n]
+        if n in SITE_FRAGMENT:
+            m["parts"] = [f"{n}.part1", f"{n}.part2"]
+            m["partSizes"] = [PART_SIZE, size[n] - PART_SIZE]
         if n == "LAPIN":
             m["note"] = "车辆贴图重建（车窗/徽标/轮胎/轮毂/刹车 512）"
             m["preview"] = "previews/LAPIN_front.png"
