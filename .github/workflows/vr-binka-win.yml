@@ -1,0 +1,95 @@
+name: VR Binka Win Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "sound pack tag"
+        required: true
+        default: "emilia-vr-sound-batch-26"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch pack
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dl, raw, out | Out-Null
+          gh release download "${{ inputs.tag }}" -R "$env:GITHUB_REPOSITORY" -D dl --clobber
+          Get-ChildItem dl | ForEach-Object {
+            tar -xzf $_.FullName -C raw
+            Remove-Item $_.FullName -Force
+          }
+          $bins = (Get-ChildItem raw -Recurse -Filter *.bin).Count
+          Write-Host "bins=$bins"
+
+      - name: Get vgmstream win64
+        shell: pwsh
+        run: |
+          $urls = @(
+            "https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-win64.zip",
+            "https://ghproxy.net/https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-win64.zip"
+          )
+          foreach ($u in $urls) {
+            try {
+              Invoke-WebRequest -Uri $u -OutFile vgm.zip -TimeoutSec 180
+              if ((Get-Item vgm.zip).Length -gt 100000) { Write-Host "got $((Get-Item vgm.zip).Length)"; break }
+            } catch { Write-Host "fail $u" }
+          }
+          Expand-Archive -Path vgm.zip -DestinationPath vgm -Force
+          Get-ChildItem vgm -Recurse -Filter *.exe | Select-Object -First 8 FullName
+          $cli = Get-ChildItem vgm -Recurse -Filter "vgmstream-cli.exe" | Select-Object -First 1
+          if (-not $cli) { $cli = Get-ChildItem vgm -Recurse -Filter "*.exe" | Select-Object -First 1 }
+          Write-Host "CLI=$($cli.FullName)"
+          "CLI=$($cli.FullName)" | Out-File -Encoding utf8 cli.txt
+
+      - name: Decode matrix
+        shell: pwsh
+        run: |
+          $cli = (Get-Content cli.txt) -replace '^CLI=', ''
+          Write-Host "using $cli"
+          $rows = @("name`thead`tresult`tsize")
+          $ok = 0; $fail = 0
+          Get-ChildItem raw -Recurse -Filter *.bin | Sort-Object Name | ForEach-Object {
+            $name = $_.BaseName
+            $bytes = [System.IO.File]::ReadAllBytes($_.FullName)
+            $head = ($bytes[0..3] | ForEach-Object { $_.ToString("x2") }) -join ''
+            $outFile = Join-Path out "$name.wav"
+            $res = "fail"
+            try {
+              & $cli -o $outFile $_.FullName 2>&1 | Out-Null
+              if ((Test-Path $outFile) -and ((Get-Item $outFile).Length -gt 1024)) { $res = "ok"; $ok++ } else { $fail++ }
+            } catch { $fail++ }
+            $size = 0
+            if (Test-Path $outFile) { $size = (Get-Item $outFile).Length }
+            $rows += "$name`t$head`t$res`t$size"
+          }
+          Write-Host "win_ok=$ok win_fail=$fail"
+          $rows | Out-File -Encoding utf8 results.tsv
+          Get-Content results.tsv -TotalCount 8
+          Get-ChildItem out | Measure-Object Length -Sum | ForEach-Object { Write-Host "out bytes=$($_.Sum)" }
+
+      - name: Publish
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path pkg | Out-Null
+          if (Test-Path results.tsv) { Copy-Item results.tsv pkg\ }
+          if (Test-Path cli.txt) { Copy-Item cli.txt pkg\ }
+          if (Test-Path out) { tar -czf pkg\vr-binka-win-wav.tar.gz -C out . }
+          Get-ChildItem pkg | Format-Table Name, Length
+          $tag = "vr-binka-win-${{ github.run_number }}"
+          gh release create $tag --title "VR binka win probe #${{ github.run_number }}" --notes "src=${{ inputs.tag }}" 2>$null
+          if (-not $?) { Write-Host "release exists or create failed" }
+          Get-ChildItem pkg | ForEach-Object { gh release upload $tag $_.FullName --clobber }
+          Write-Host "published $tag"
