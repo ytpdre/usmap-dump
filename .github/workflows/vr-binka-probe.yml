@@ -1,0 +1,120 @@
+name: VR Binka Byteorder Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "sound pack tag holding .bin files"
+        required: true
+        default: "emilia-vr-sound-batch-26"
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch pack
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          mkdir -p dl raw
+          gh release download "${{ inputs.tag }}" -R "$GITHUB_REPOSITORY" -D dl --clobber
+          shopt -s nullglob
+          for f in dl/*.part*; do tar xzf "$f" -C raw 2>/dev/null || true; rm -f "$f"; done
+          echo "bins=$(find raw -name '*.bin' | wc -l)"
+          find raw -name '*.bin' | head -3
+
+      - name: Get vgmstream
+        run: |
+          set -uo pipefail
+          VGM=""
+          if command -v vgmstream-cli >/dev/null 2>&1; then VGM=$(command -v vgmstream-cli); fi
+          if [ -z "$VGM" ]; then
+            sudo apt-get update -qq >/dev/null 2>&1 || true
+            sudo apt-get install -y -qq vgmstream-cli >/dev/null 2>&1 || true
+            VGM=$(command -v vgmstream-cli || true)
+          fi
+          if [ -z "$VGM" ]; then
+            for U in "https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip" "https://ghproxy.net/https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip"; do
+              curl -fsSL --retry 2 -m 120 -o vgm.zip "$U" && [ -s vgm.zip ] && break
+            done
+            mkdir -p vgm && unzip -o -q vgm.zip -d vgm 2>/dev/null || true
+            VGM=$(find vgm -type f -name 'vgmstream-cli' | head -1)
+            [ -n "$VGM" ] && chmod +x "$VGM"
+          fi
+          echo "VGM=$VGM" | tee vgm_path.txt
+          [ -n "$VGM" ] && "$VGM" -h 2>&1 | head -3 || true
+
+      - name: Byteorder matrix
+        run: |
+          set -uo pipefail
+          python3 - <<'PY'
+          import pathlib, struct
+          raw = pathlib.Path('raw')
+          swapdir = pathlib.Path('swapped'); swapdir.mkdir(exist_ok=True)
+          rows = []
+          for f in sorted(raw.rglob('*.bin')):
+              b = f.read_bytes()
+              head = b[:4]
+              rows.append((f, head))
+              if head == b'ABEU':
+                  out = swapdir / (f.stem + '.swapped.binka')
+                  out.write_bytes(b'UEBA' + b[4:])
+          print('files', len(rows))
+          from collections import Counter
+          print('head4', Counter(h for _, h in rows).most_common(5))
+          # 打印前两个文件的头 40 字节
+          for f, h in rows[:2]:
+              b = f.read_bytes()
+              print(f.name, b[:40].hex())
+          PY
+          ls swapped | head -3
+          echo "swapped=$(ls swapped | wc -l)"
+
+      - name: Try decode both variants
+        run: |
+          set -uo pipefail
+          VGM=$(sed 's/^VGM=//' vgm_path.txt)
+          mkdir -p out report
+          ok_orig=0; ok_swap=0; fail=0
+          : > report/results.tsv
+          printf "name\thead\torig\tswap\n" >> report/results.tsv
+          for f in $(find raw -name '*.bin' | sort); do
+            b=$(basename "$f" .bin)
+            head=$(head -c 4 "$f" | xxd -p)
+            ro="-"; rs="-"
+            if [ -n "$VGM" ]; then
+              if "$VGM" -o "out/$b.orig.wav" "$f" >/dev/null 2>&1 && [ -s "out/$b.orig.wav" ]; then ro=ok; ok_orig=$((ok_orig+1)); fi
+              s="swapped/$b.swapped.binka"
+              if [ -f "$s" ]; then
+                if "$VGM" -o "out/$b.swap.wav" "$s" >/dev/null 2>&1 && [ -s "out/$b.swap.wav" ]; then rs=ok; ok_swap=$((ok_swap+1)); fi
+              fi
+            fi
+            [ "$ro" = "-" ] && [ "$rs" = "-" ] && fail=$((fail+1))
+            printf "%s\t%s\t%s\t%s\n" "$b" "$head" "$ro" "$rs" >> report/results.tsv
+          done
+          echo "ok_orig=$ok_orig ok_swap=$ok_swap both_fail=$fail"
+          head -20 report/results.tsv
+          ls -l out | head -5
+          du -sh out
+
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          mkdir -p pkg
+          cp report/results.tsv pkg/ 2>/dev/null || true
+          cp vgm_path.txt pkg/ 2>/dev/null || true
+          tar czf pkg/vr-binka-wav.tar.gz -C out . 2>/dev/null || true
+          ls -l pkg
+          TAG="vr-binka-probe-${{ github.run_number }}"
+          gh release create "$TAG" --title "VR binka byteorder probe #${{ github.run_number }}" --notes "src=${{ inputs.tag }}" || true
+          gh release upload "$TAG" pkg/* --clobber || true
+          echo "published $TAG"
