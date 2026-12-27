@@ -14,7 +14,7 @@ on:
       sound_tag:
         description: "VR sound release tag (.bin)"
         required: false
-        default: "emilia-vr-sound-batch-26"
+        default: "emilia-vr-sound-wav-1"
       folder:
         description: "sub folder on site"
         required: false
@@ -101,6 +101,10 @@ jobs:
               tar xzf "$f" -C snd_raw 2>/dev/null || true
               rm -f "$f"
             done
+          fi
+          if [ "$(find snd_raw -name '*.wav' | wc -l)" -gt 0 ]; then
+            find snd_raw -name '*.wav' -exec cp -f {} snd_wav/ \; 2>/dev/null || true
+            echo "preconverted wav=$(find snd_wav -name '*.wav' | wc -l)"
           fi
           echo "raw bins=$(find snd_raw -name '*.bin' | wc -l)"
           if [ "$(find snd_raw -name '*.bin' | wc -l)" -gt 0 ]; then
