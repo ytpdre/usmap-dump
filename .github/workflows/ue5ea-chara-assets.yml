@@ -1,0 +1,171 @@
+name: UE5EA Character Asset Extract
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "pak subpath keyword"
+        required: false
+        default: "Geometry/Meshes"
+      tex_filter:
+        description: "filename/object keyword filter, - = none"
+        required: false
+        default: "tex_"
+      mode:
+        description: "tex = textures+materials only"
+        required: false
+        default: "tex"
+      asset_id:
+        description: "release asset id holding the paks"
+        required: false
+        default: "913703212"
+      publish:
+        description: "publish release zip"
+        required: false
+        default: "true"
+
+permissions:
+  contents: write
+
+env:
+  CUE4PARSE_SKIP_NATIVE: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DEMO_REPO: ytpdre/usmap-dump
+  TARGETS: ${{ inputs.targets }}
+  TEX_FILTER: ${{ inputs.tex_filter }}
+  MODE: ${{ inputs.mode }}
+  ASSET_ID: ${{ inputs.asset_id }}
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Clone exporter fork
+        run: |
+          set -euo pipefail
+          git clone --depth 1 -b diag-bindings https://github.com/ytpdre/CUE4Parse.git cue4
+          git -C cue4 log --oneline -1
+          grep -n "texFilter" cue4/tools/Ue5eaExport/Program.cs | head -5
+
+      - name: Fetch demo package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p input out
+          curl -sS -f -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${DEMO_REPO}/releases/assets/${ASSET_ID}" -o input/asset.json
+          python3 -c "import json;d=json.load(open('input/asset.json'));print('asset',d['name'],d['size'])"
+          curl -fL --retry 3 --retry-delay 5 -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/octet-stream" -o input/demo.zip \
+            "https://api.github.com/repos/${DEMO_REPO}/releases/assets/${ASSET_ID}"
+          ls -l input/demo.zip
+          sha256sum input/demo.zip
+
+      - name: Extract containers to ascii path
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, shutil, zipfile
+          os.makedirs("input/paks", exist_ok=True)
+          z = zipfile.ZipFile("input/demo.zip")
+          n = 0
+          for info in z.infolist():
+              if info.is_dir():
+                  continue
+              if not info.filename.lower().endswith((".utoc", ".ucas", ".pak")):
+                  continue
+              base = os.path.basename(info.filename)
+              with z.open(info) as src, open(os.path.join("input/paks", base), "wb") as dst:
+                  shutil.copyfileobj(src, dst, 1024 * 1024)
+              n += 1
+          print("extracted", n)
+          for f in sorted(os.listdir("input/paks")):
+              print(" ", f, os.path.getsize(os.path.join("input/paks", f)))
+          PY
+
+      - name: Convert to legacy pak
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          mkdir -p bin input/legacy
+          curl -sL -o bin/retoc.tar.xz https://github.com/trumank/retoc/releases/download/v0.1.5/retoc_cli-x86_64-unknown-linux-gnu.tar.xz
+          tar -xf bin/retoc.tar.xz -C bin
+          RETOC=$(find bin -name retoc -type f | head -1)
+          chmod +x "$RETOC"
+          "$RETOC" --version
+          "$RETOC" to-legacy input/paks input/legacy/legacy.pak 2>&1 | tail -20
+          if [ ! -s input/legacy/legacy.pak ]; then
+            for VER in Initial DirectoryIndex PerfectHash; do
+              "$RETOC" --override-toc-version "$VER" to-legacy input/paks input/legacy/legacy.pak 2>&1 | tail -20
+              [ -s input/legacy/legacy.pak ] && break
+            done
+          fi
+          ls -l input/legacy || true
+
+      - name: Build exporter
+        run: dotnet build cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release -v minimal
+
+      - name: Extract textures
+        run: |
+          set -uo pipefail
+          PAKDIR="input/paks"
+          if ls input/legacy/*.pak >/dev/null 2>&1; then PAKDIR="input/legacy"; fi
+          echo "[run] pakdir=$PAKDIR filter=${TEX_FILTER} mode=${MODE}"
+          GAME=GAME_UE5_EA_Legacy
+          mkdir -p "out/try_$GAME"
+          dotnet run --project cue4/tools/Ue5eaExport/Ue5eaExport.csproj -c Release --no-build -- \
+            "$PAKDIR" "cue4/Mappings/MyProject-5.0.0-16433597.usmap" "out/try_$GAME" "$GAME" \
+            "${TARGETS:-Geometry/Meshes}" "-" "${TEX_FILTER:--}" "${MODE:-tex}" > out/extract.log 2>&1 || true
+          tail -60 out/extract.log || true
+          echo "[png] $(find "out/try_$GAME" -name '*.png' | wc -l)"
+          echo "[raw] $(find "out/try_$GAME/raw" -type f 2>/dev/null | wc -l)"
+          du -sh "out/try_$GAME" || true
+
+      - name: Build manifest
+        run: |
+          set -uo pipefail
+          GAME=GAME_UE5_EA_Legacy
+          grep -E '^\[tex\]' out/extract.log | sort -u > out/textures-meta.txt || true
+          find "out/try_$GAME" -name '*.png' -printf '%P\t%s\n' | sort > out/png-list.txt || true
+          find "out/try_$GAME/raw" -type f -printf '%P\t%s\n' 2>/dev/null | sort > out/raw-list.txt || true
+          wc -l out/textures-meta.txt out/png-list.txt out/raw-list.txt
+          ( cd "out/try_$GAME" && find . -type f -print0 | xargs -0 sha256sum ) > out/SHA256SUMS.txt || true
+
+      - name: Pack
+        run: |
+          set -euo pipefail
+          TAG="ue5ea-chara-assets-$(date +%Y%m%d-%H%M%S)"
+          echo "TAG=$TAG" >> $GITHUB_ENV
+          zip -qr "out/${TAG}.zip" out/try_* out/textures-meta.txt out/png-list.txt out/raw-list.txt out/SHA256SUMS.txt out/extract.log
+          ls -l "out/${TAG}.zip"
+          du -sh out/try_* || true
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ue5ea-chara-assets
+          path: |
+            out/*.zip
+            out/*.txt
+            out/extract.log
+          retention-days: 14
+
+      - name: Publish release
+        if: ${{ inputs.publish == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "UE5EA 人物素材 $TAG" --notes "targets=${TARGETS} filter=${TEX_FILTER} mode=${MODE}" || true
+          gh release upload "$TAG" out/*.zip out/*.txt out/extract.log --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|"\(.name) \(.size)"'
