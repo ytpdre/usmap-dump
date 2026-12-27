@@ -10,7 +10,7 @@ BASE = "https://atomgit.com/api/v5"
 
 def call(url, token, method="GET", data=None, ctype="application/json", extra=None):
     h = dict(UA)
-    h["Authorization"] = "token " + token
+    h["Authorization"] = "Bearer " + token
     h["Accept"] = "application/json"
     if data is not None:
         h["Content-Type"] = ctype

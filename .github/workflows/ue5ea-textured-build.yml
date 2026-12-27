@@ -112,6 +112,7 @@ jobs:
           python tools/ue5ea/update_pages.py \
             --site-repo ytpdre/tlrd \
             --tag "${{ github.event.inputs.out_tag }}" \
+            --subtitle "6 人物 + 1 车辆 · 带贴图 GLB · LAPIN 贴图重建（CI 构建）" \
             --dist dist
 
       - name: Summary
