@@ -191,6 +191,12 @@ jobs:
                   except Exception: pass
           (out / 'audio' / 'manifest.json').parent.mkdir(parents=True, exist_ok=True)
           (out / 'audio' / 'manifest.json').write_text(json.dumps(dict(count=len(audio), items=audio), ensure_ascii=False, indent=1), encoding='utf-8')
+          dedup = {}
+          for a in audio:
+              k = a['name']
+              if k not in dedup or a['fmt'] == 'wav':
+                  dedup[k] = a
+          audio = list(dedup.values())
           print('audio', len(audio))
           PY
           du -sh site/${{ inputs.folder }}
