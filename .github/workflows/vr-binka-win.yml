@@ -22,14 +22,26 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          New-Item -ItemType Directory -Force -Path dl, raw, out | Out-Null
-          gh release download "${{ inputs.tag }}" -R "$env:GITHUB_REPOSITORY" -D dl --clobber
-          Get-ChildItem dl | ForEach-Object {
-            tar -xzf $_.FullName -C raw
-            Remove-Item $_.FullName -Force
+          Write-Host "cwd=$(Get-Location)"
+          foreach ($d in @('dl','raw','out','pkg')) {
+            New-Item -ItemType Directory -Force -Path $d | Out-Null
           }
-          $bins = (Get-ChildItem raw -Recurse -Filter *.bin).Count
-          Write-Host "bins=$bins"
+          try {
+            gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -D dl --clobber 2>&1 | Write-Host
+          } catch {
+            Write-Host "download-error: $_"
+          }
+          Get-ChildItem dl | ForEach-Object { Write-Host "got $($_.Name) $($_.Length)" }
+          foreach ($f in Get-ChildItem dl -Filter *.part*) {
+            try {
+              tar -xzf $f.FullName -C raw
+              Write-Host "extracted $($f.Name)"
+            } catch { Write-Host "extract-error $($f.Name): $_" }
+            Remove-Item $f.FullName -Force -ErrorAction SilentlyContinue
+          }
+          $bins = @(Get-ChildItem raw -Recurse -Filter *.bin)
+          Write-Host "bins=$($bins.Count)"
+          if ($bins.Count -eq 0) { throw "no bins extracted" }
 
       - name: Get vgmstream win64
         shell: pwsh
