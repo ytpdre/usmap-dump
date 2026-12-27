@@ -1,0 +1,124 @@
+name: ue5ea-textured-build
+
+# 全流程 CI：从基线 Release 拉取 7 模型 → 重建 LAPIN 贴图 → 结构校验 → 打包 →
+# 发布 GitHub Release → 镜像 AtomGit Release → 更新 Pages 站点与 jsDelivr 固定 commit。
+on:
+  workflow_dispatch:
+    inputs:
+      base_tag:
+        description: 基线 Release tag（未变的模型直接沿用该版本字节）
+        default: ue5ea-models-all7-textured-v7-20261227
+        required: true
+      out_tag:
+        description: 本次产出 Release tag
+        default: ue5ea-models-all7-textured-v8-20261227
+        required: true
+      date:
+        description: manifest 内日期（固定值可复现字节）
+        default: "2026-12-27"
+        required: true
+      publish_release:
+        description: 发布到 GitHub Release
+        type: choice
+        options: ["true", "false"]
+        default: "true"
+      mirror_atomgit:
+        description: 镜像到 AtomGit Release
+        type: choice
+        options: ["true", "false"]
+        default: "true"
+      update_pages:
+        description: 更新 Pages 站点与固定 commit
+        type: choice
+        options: ["true", "false"]
+        default: "true"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ue5ea-textured-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: python -m pip install --upgrade pip pillow
+
+      - name: Build (LAPIN rebuild + assemble + self-check)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python tools/ue5ea/build_release.py \
+            --repo "${{ github.repository }}" \
+            --base-tag "${{ github.event.inputs.base_tag }}" \
+            --out-tag "${{ github.event.inputs.out_tag }}" \
+            --date "${{ github.event.inputs.date }}" \
+            --out-dir dist --workdir .ue5ea
+
+      - name: Verify SHA256SUMS
+        run: |
+          cd dist && sha256sum -c SHA256SUMS.txt && cat summary.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ue5ea-${{ github.event.inputs.out_tag }}
+          path: |
+            dist/*.glb
+            dist/*.txt
+            dist/*.csv
+            dist/*.html
+            dist/*.zip
+            dist/previews/*.png
+            dist/summary.json
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ github.event.inputs.publish_release == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python tools/ue5ea/publish_release.py \
+            --repo "${{ github.repository }}" \
+            --tag "${{ github.event.inputs.out_tag }}" \
+            --title "UE5EA 七模型带贴图 ${{ github.event.inputs.out_tag }}" \
+            --dist dist
+
+      - name: Mirror to AtomGit Release
+        if: ${{ github.event.inputs.mirror_atomgit == 'true' }}
+        env:
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+        run: |
+          python tools/ue5ea/mirror_atomgit.py \
+            --repo aztcd/motion \
+            --tag "${{ github.event.inputs.out_tag }}" \
+            --title "UE5EA 七模型带贴图 ${{ github.event.inputs.out_tag }}" \
+            --dist dist
+
+      - name: Update Pages site and pin commit
+        if: ${{ github.event.inputs.update_pages == 'true' }}
+        env:
+          TLRD_TOKEN: ${{ secrets.TLRD_TOKEN }}
+        run: |
+          python tools/ue5ea/update_pages.py \
+            --site-repo ytpdre/tlrd \
+            --tag "${{ github.event.inputs.out_tag }}" \
+            --dist dist
+
+      - name: Summary
+        run: |
+          {
+            echo "## ue5ea build"
+            echo '```json'
+            cat dist/summary.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

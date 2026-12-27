@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""把 dist/ 交付物镜像到 AtomGit Release（幂等）。API 走 v5；上传地址由 upload_url 接口返回。"""
+import argparse, json, os, sys, urllib.error, urllib.parse, urllib.request
+
+UA = {"User-Agent": "ue5ea-ci-mirror"}
+FILES = ["HARUNA.glb", "MOMO.glb", "YUI.glb", "MIKAN.glb", "YAMI.glb", "TIA.glb", "LAPIN.glb",
+         "viewer.html", "slot-mapping.csv", "SHA256SUMS.txt", "manifest.txt"]
+BASE = "https://atomgit.com/api/v5"
+
+
+def call(url, token, method="GET", data=None, ctype="application/json", extra=None):
+    h = dict(UA)
+    h["Authorization"] = "token " + token
+    h["Accept"] = "application/json"
+    if data is not None:
+        h["Content-Type"] = ctype
+    if extra:
+        h.update(extra)
+    r = urllib.request.Request(url, data=data, headers=h, method=method)
+    with urllib.request.urlopen(r) as resp:
+        body = resp.read()
+    return json.loads(body) if body else {}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--repo", default="aztcd/motion")
+    ap.add_argument("--tag", required=True)
+    ap.add_argument("--title", default="")
+    ap.add_argument("--notes-file", default="")
+    ap.add_argument("--dist", default="dist")
+    ap.add_argument("--token", default=os.environ.get("ATOMGIT_TOKEN", ""))
+    a = ap.parse_args()
+    if not a.token:
+        sys.exit("缺少 ATOMGIT_TOKEN")
+    api = f"{BASE}/repos/{a.repo}"
+
+    try:
+        rel = call(f"{api}/releases/tags/{a.tag}", a.token)
+        print("release exists", flush=True)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        body = json.dumps({"tag_name": a.tag, "name": a.title or a.tag,
+                           "body": open(a.notes_file, encoding="utf-8").read() if a.notes_file else "",
+                           "target_commitish": "main"}, ensure_ascii=False).encode()
+        rel = call(f"{api}/releases", a.token, "POST", body)
+        print("release created", flush=True)
+
+    assets = {x.get("name"): x for x in (rel.get("assets") or [])}
+    want = [f for f in FILES if os.path.isfile(os.path.join(a.dist, f))]
+    want += sorted(f for f in os.listdir(a.dist) if f.endswith(".zip"))
+    for name in want:
+        if name in assets:
+            print(f"skip existing {name}", flush=True)
+            continue
+        p = os.path.join(a.dist, name)
+        q = f"{api}/releases/{urllib.parse.quote(a.tag)}/upload_url?file_name={urllib.parse.quote(name)}"
+        try:
+            slot = call(q, a.token)
+        except urllib.error.HTTPError as e:
+            print(f"upload_url fail {name} {e.code}", flush=True)
+            raise
+        url = slot.get("url")
+        headers = slot.get("headers") or {}
+        data = open(p, "rb").read()
+        r = urllib.request.Request(url, data=data, headers={**UA, **headers}, method="PUT")
+        with urllib.request.urlopen(r) as resp:
+            print(f"uploaded {name} {len(data)} -> {resp.status}", flush=True)
+
+    rel = call(f"{api}/releases/tags/{a.tag}", a.token)
+    print(json.dumps({"assets": [x.get("name") for x in (rel.get("assets") or [])]}, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()
