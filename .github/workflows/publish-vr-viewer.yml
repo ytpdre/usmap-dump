@@ -103,6 +103,8 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p snd_raw snd_wav
+          gh release download emilia-vr-sound-batch-26 -R "$GITHUB_REPOSITORY" -D dl2 --clobber 2>/dev/null || true
+          for f in dl2/*.part*; do [ -f "$f" ] && tar xzf "$f" -C snd_raw 2>/dev/null; rm -f "$f"; done
           if [ -n "${{ inputs.sound_tag }}" ]; then
             gh release download "${{ inputs.sound_tag }}" -R "$GITHUB_REPOSITORY" -D dl --clobber 2>/dev/null || true
             for f in dl/*.partaa dl/*.partab; do
@@ -175,8 +177,10 @@ jobs:
           audio = []
           if snd.exists():
               (out / 'audio').mkdir(parents=True, exist_ok=True)
+              wavstems = {p.stem for p in snd.rglob('*.wav')}
               for f in sorted(snd.rglob('*')):
                   if not f.is_file(): continue
+                  if f.suffix == '.bin' and f.stem in wavstems: continue
                   shutil.copy2(f, out / 'audio' / f.name)
                   audio.append(dict(name=f.stem, file=f.name, bytes=f.stat().st_size, fmt=f.suffix.lstrip('.')))
           (out / 'audio' / 'manifest.json').parent.mkdir(parents=True, exist_ok=True)
